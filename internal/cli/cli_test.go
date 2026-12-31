@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,19 +114,41 @@ func TestArchiveAndSitegen(t *testing.T) {
 	if code := cli.Main([]string{"archive"}); code != 0 {
 		t.Fatalf("archive exit code = %d, want 0", code)
 	}
+	statusPath := filepath.Join(dataDir, "archive-status.md")
+	archiveBefore, err := os.ReadFile(statusPath)
+	if err != nil {
+		t.Fatalf("read archive status: %v", err)
+	}
+	if !strings.Contains(string(archiveBefore), "videos_new: 1") {
+		t.Errorf("archive report missing new-video count: %s", archiveBefore)
+	}
 	if code := cli.Main([]string{"sitegen"}); code != 0 {
 		t.Fatalf("sitegen exit code = %d, want 0", code)
 	}
-	// The site and the run status were written.
-	if _, err := os.Stat(filepath.Join(dataDir, "site", "index.html")); err != nil {
-		t.Errorf("site index missing: %v", err)
+	archiveAfter, rerr := os.ReadFile(statusPath)
+	if rerr != nil {
+		t.Fatalf("read archive status after sitegen: %v", rerr)
 	}
-	status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
-	if err != nil {
-		t.Fatalf("read status: %v", err)
+	if !bytes.Equal(archiveBefore, archiveAfter) {
+		t.Error("sitegen changed the last archive report")
+	}
+	// The site and the run status were written.
+	if _, statErr := os.Stat(filepath.Join(dataDir, "site", "index.html")); statErr != nil {
+		t.Errorf("site index missing: %v", statErr)
+	}
+	status, serr := os.ReadFile(filepath.Join(dataDir, "status.md"))
+	if serr != nil {
+		t.Fatalf("read status: %v", serr)
 	}
 	if !strings.Contains(string(status), "ok: true") {
 		t.Errorf("status not ok: %s", status)
+	}
+	statsPage, perr := os.ReadFile(filepath.Join(dataDir, "site", "stats", "index.html"))
+	if perr != nil {
+		t.Fatalf("read stats page: %v", perr)
+	}
+	if !strings.Contains(string(statsPage), "New videos</th><td>1</td>") {
+		t.Errorf("stats page does not show the archive report: %s", statsPage)
 	}
 }
 
@@ -136,6 +159,13 @@ func TestRunPipeline(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "site", "channels", "UCfake.html")); err != nil {
 		t.Errorf("channel page missing: %v", err)
+	}
+	statsPage, err := os.ReadFile(filepath.Join(dataDir, "site", "stats", "index.html"))
+	if err != nil {
+		t.Fatalf("read stats page: %v", err)
+	}
+	if !strings.Contains(string(statsPage), "New videos</th><td>1</td>") {
+		t.Error("pipeline stats do not include the just-finished archive run")
 	}
 }
 
@@ -150,6 +180,13 @@ func TestArchiveMissingURLFile(t *testing.T) {
 	}
 	if !strings.Contains(string(status), "ok: false") {
 		t.Errorf("status should record the failure: %s", status)
+	}
+	archiveStatus, err := os.ReadFile(filepath.Join(dataDir, "archive-status.md"))
+	if err != nil {
+		t.Fatalf("read archive status: %v", err)
+	}
+	if !strings.Contains(string(archiveStatus), "ok: false") {
+		t.Errorf("archive status should record the validation failure: %s", archiveStatus)
 	}
 }
 

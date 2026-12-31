@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/exiguus/detube/internal/config"
+	"github.com/exiguus/detube/internal/humanize"
 	"github.com/exiguus/detube/internal/model"
 	"github.com/exiguus/detube/internal/storage"
 )
@@ -106,7 +107,7 @@ func BuildSizeWarning(totalBytes int64, capGB float64, keepPerChannel int) strin
 	buf.WriteString("<b>detube archive size warning</b>\n")
 	fmt.Fprintf(&buf, "The archive holds %s of downloaded videos, above the %s cap "+
 		"(DETUBE_MAX_TOTAL_SIZE_GB).\n",
-		humanSize(float64(totalBytes)), humanSize(capGB*float64(config.BytesPerGiB)))
+		humanize.Bytes(float64(totalBytes)), humanize.Bytes(capGB*float64(config.BytesPerGiB)))
 	if keepPerChannel > 0 {
 		fmt.Fprintf(&buf, "The oldest videos are pruned automatically beyond %d per channel "+
 			"(DETUBE_MAX_KEEP_PER_CHANNEL).\n", keepPerChannel)
@@ -115,43 +116,6 @@ func BuildSizeWarning(totalBytes int64, capGB float64, keepPerChannel int) strin
 	}
 	buf.WriteString("Consider raising the cap, lowering the keep limit or removing channels.\n")
 	return buf.String()
-}
-
-const (
-	// unitStep is the factor between two size units (1024).
-	unitStep = 1024
-	// sizeLargeThreshold and sizeMediumThreshold select the decimal places
-	// used by humanSize.
-	sizeLargeThreshold  = 100
-	sizeMediumThreshold = 10
-)
-
-// humanSize formats a byte count with the largest unit where the value is at
-// least 1 (B, KiB, MiB, GiB, TiB), with trailing zeros trimmed: 107 yields
-// "107 B", 777564088 yields "742 MiB", 6979176953 yields "6.5 GiB".
-func humanSize(bytes float64) string {
-	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
-	value := bytes
-	unit := 0
-	for value >= unitStep && unit < len(units)-1 {
-		value /= unitStep
-		unit++
-	}
-	var text string
-	switch {
-	case value >= sizeLargeThreshold:
-		text = fmt.Sprintf("%.0f", value)
-	case value >= sizeMediumThreshold:
-		text = fmt.Sprintf("%.1f", value)
-	default:
-		text = fmt.Sprintf("%.2f", value)
-	}
-	// Trim trailing zeros only behind a decimal point: "6.50" -> "6.5",
-	// but "150" must stay "150".
-	if strings.Contains(text, ".") {
-		text = strings.TrimRight(strings.TrimRight(text, "0"), ".")
-	}
-	return text + " " + units[unit]
 }
 
 // SizeWarningDue reports whether a size warning may be sent now: never sent

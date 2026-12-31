@@ -138,7 +138,10 @@ func TestGenerateSkipsMissingAvatar(t *testing.T) {
 	if err := store.SaveChannel(channel, "# Missing Avatar\n"); err != nil {
 		t.Fatalf("save channel: %v", err)
 	}
-	generator := sitegen.NewGenerator(store, nil, "https://detube.example")
+	generator := sitegen.NewGenerator(store, nil, "https://detube.example", sitegen.Limits{
+		MaxTotalSizeGB:    0,
+		MaxKeepPerChannel: 0,
+	})
 	if err := generator.Generate(); err != nil {
 		t.Fatalf("generate site: %v", err)
 	}

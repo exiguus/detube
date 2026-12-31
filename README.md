@@ -34,12 +34,17 @@ video/playlist URLs →      videos + metadata markdown →      pages + images 
   when configured.
 - **Other section**: add a single video or playlist URL to the same file;
   it is downloaded into the "other" section (playlists download fully).
-- **Website**: a landing page lists all channels with avatars and the 5
-  newest videos; each channel gets a page with its avatar, description,
-  newest video with inline preview player, and all others listed and linked;
-  each video gets a page with the player and metadata; the other section
-  shows the last downloaded video as preview plus all previously downloaded
-  videos.
+- **Website**: the landing page shows up to 6 newest channel videos above all
+  channels (avatars, video counts and media sizes). Videos are interleaved
+  round-robin in channel-list order, so one channel cannot dominate the
+  global newest list; exhausted channels are skipped. The other section follows
+  with its last downloaded preview and previous downloads. Each channel gets
+  a page with its avatar, description, newest video with inline preview
+  player, and all others listed and linked. Video pages add **Newer/Older**
+  navigation within the same channel. **Stats** (`/stats/`) shows
+  current data-directory and downloaded-media usage, the total size cap and
+  per-channel keep limit, the last archive run, archive totals and a
+  per-channel media/video table.
 - **Playback**: videos are served by the Go server at `/media/` (Range
   requests supported, so seeking works) and play in the browser's HTML5
   player. The default yt-dlp configuration downloads h264/aac in mp4
@@ -107,7 +112,11 @@ explicit tab are normalized to the channel's `/videos` tab (newest first).
 ```
 
 After every command, `status.md` in the data directory records the outcome
-(command, timestamps, ok/error) so failed cron runs stay visible.
+(command, timestamps, ok/error) so failed cron runs stay visible. `archive`
+and `run` also write `archive-status.md` with the last archive report,
+including startup validation failures. Sitegen and notify leave that file
+untouched, so Stats always describes the last archive run; a `run` pipeline
+renders the report it just produced.
 
 ## Docker
 
@@ -180,6 +189,7 @@ data/
   yt-dlp.conf                  yt-dlp configuration (edit to tune downloads)
   archive.txt                  yt-dlp download archive (downloaded video IDs)
   status.md                    outcome of the last command
+  archive-status.md            outcome + counters of the last archive run
   notify-state.md              already-notified video IDs + last size warning
   .cache/                      yt-dlp cache (incl. the EJS challenge solver)
   channels/<channel_id>.md     channel name, description, avatar and counts
@@ -190,6 +200,13 @@ data/
   site/                        generated static website (thumbs/, avatars/)
   corrupt/                     quarantined unparseable markdown files
 ```
+
+Stats takes its size snapshot at the start of sitegen, before the old `site/`
+is removed. **Data directory** is the logical sum of all file sizes present
+then (including any previous site and caches), not allocated disk blocks.
+**Downloaded media** and the per-channel sizes count video/audio files only,
+using exactly the same metric as `DETUBE_MAX_TOTAL_SIZE_GB`; thumbnails,
+subtitles, metadata and avatars are excluded.
 
 Removing a URL from `urls.txt` stops updating it but keeps the archived
 videos and pages. Deleting a media file is repaired automatically: the next
@@ -202,6 +219,7 @@ downloaded again.
 
 - `GET /` — the generated static website (placeholder until the first
   `sitegen` run).
+- `GET /stats/` — archive usage, limits, last-run and channel stats.
 - `GET /media/...` — the archived media files (video seeking supported).
 - `GET /healthz`, `GET /health` — liveness/readiness probes.
 - `GET /api/v1/status` — service status, rate limited.

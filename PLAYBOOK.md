@@ -13,6 +13,48 @@ tracking, no recommendations, no account. The owner decides what gets
 archived by editing one file; detube downloads it with yt-dlp and serves it
 from their own server.
 
+## 2026-12-31 — Stats, landing order and video navigation (task round, 3/6)
+
+The landing page now shows at most **6 newest channel videos above the
+channels**, interleaved round-robin in channel-list order instead of using one
+global newest sort. Exhausted channels are skipped, and Other-section videos
+stay only in their own section. Channel rows include media size and video
+count. The former `/other/` page was
+replaced by `/stats/`; the other-section last-downloaded preview and previous
+list moved to the landing page. Video pages link to their **Newer/Older**
+neighbors in the same newest-first order as the channel page. Other-section
+videos never participate in channel navigation or counts.
+
+`archive-status.md` now persists the last archive report separately from
+`status.md`, including startup validation failures. Sitegen and notify cannot
+erase it, and the `run` pipeline saves the report before generating Stats.
+The Stats page leads with current usage and limits, then shows the last run
+and per-channel media/video counts. It deliberately shows two size metrics:
+the logical data-directory file-size sum and the cap-compatible video/audio
+media sum. Both are snapshotted before the old `site/` is removed, so the
+reported data size includes any previous build and never depends on the page
+currently being written. Per-channel limits remain the existing video keep
+limit; no new per-channel GiB cap was added.
+
+Filesystem measurement is shared through `internal/storage`, keeping the
+Telegram size cap and website on identical media semantics. Human-readable
+byte formatting moved unchanged to `internal/humanize` for both Telegram and
+the website. Tests cover report persistence, validation failures, size
+metrics, the 6-video cap, round-robin channel mixing and section order, Stats
+content, and navigation boundaries; golden fixtures include nonzero media sizes
+and an archive report.
+
+Verification passed with `make all`, an isolated real-binary pipeline run
+twice (4 new videos, then 0 new with no duplicate archive entries), HTTP
+checks for the new pages and 206 media Range responses, and a fresh Docker
+build/compose review. The real-data sitegen produced 6 landing cards from 14
+videos, alternating between the two channels three times each, with correct
+6.5 GiB/100 GiB media statistics. No live archive was run:
+the real-data Stats page intentionally reports that no archive run has been
+recorded yet. Canonical `/` and `/stats/` links avoid the file server's
+`index.html` redirect, and singular/disabled limit labels are covered by
+regression tests.
+
 ## 2026-12-31 — Channel profiles on the website (task round, 2/6)
 
 A metadata-only live probe verified that flat channel listings include the

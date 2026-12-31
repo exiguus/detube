@@ -1,9 +1,9 @@
-// Package sitegen generates the static website from the markdown metadata:
-// a landing page with all channels and the newest videos, one page per
-// channel and per video, and the "other" section page. Video files are not
-// copied into the site; pages link to the /media/ paths the HTTP server
-// serves from the data directory. Thumbnails are converted to WebP and
-// copied into the site.
+// Package sitegen generates the static website from markdown metadata and a
+// pre-rebuild filesystem metrics snapshot: a landing page with 6 newest
+// channel-mixed videos, channels and other videos, one page per channel and per video with
+// newer/older navigation, and a statistics page. Video files are not copied
+// into the site; pages link to the /media/ paths the HTTP server serves from
+// the data directory. Thumbnails and avatars are converted to WebP.
 package sitegen
 
 import (
@@ -19,6 +19,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 
+	"github.com/exiguus/detube/internal/humanize"
 	"github.com/exiguus/detube/internal/model"
 	"github.com/exiguus/detube/internal/storage"
 	"github.com/exiguus/detube/internal/version"
@@ -34,13 +35,13 @@ const (
 
 	channelsDirName = "channels"
 	videosDirName   = "videos"
-	otherDirName    = "other"
+	statsDirName    = "stats"
 	thumbsDirName   = "thumbs"
 	avatarsDirName  = "avatars"
 
-	// landingNewestLimit is the number of newest videos shown on the
+	// landingNewestLimit is the number of channel-mixed videos shown on the
 	// landing page.
-	landingNewestLimit = 5
+	landingNewestLimit = 6
 
 	generatedLayout = "2006-01-02 15:04 MST"
 )
@@ -51,12 +52,19 @@ type Generator struct {
 	logger  *slog.Logger
 	now     func() time.Time
 	baseURL string
+	limits  Limits
 }
 
 // NewGenerator returns a Generator using the current time. baseURL is the
-// public URL of the site, used for absolute OpenGraph URLs.
-func NewGenerator(store *storage.Store, logger *slog.Logger, baseURL string) *Generator {
-	return NewGeneratorWithClock(store, logger, time.Now, baseURL)
+// public URL of the site, used for absolute OpenGraph URLs. limits are shown
+// on the statistics page.
+func NewGenerator(
+	store *storage.Store,
+	logger *slog.Logger,
+	baseURL string,
+	limits Limits,
+) *Generator {
+	return NewGeneratorWithClock(store, logger, time.Now, baseURL, limits)
 }
 
 // NewGeneratorWithClock returns a Generator with a custom clock (used in
@@ -66,11 +74,14 @@ func NewGeneratorWithClock(
 	logger *slog.Logger,
 	now func() time.Time,
 	baseURL string,
+	limits Limits,
 ) *Generator {
 	if now == nil {
 		now = time.Now
 	}
-	return &Generator{store: store, logger: logger, now: now, baseURL: baseURL}
+	return &Generator{
+		store: store, logger: logger, now: now, baseURL: baseURL, limits: limits,
+	}
 }
 
 // Generate rebuilds the whole static website from the current markdown data.
@@ -84,17 +95,21 @@ func (g *Generator) Generate() error {
 	if err != nil {
 		return fmt.Errorf("list videos: %w", err)
 	}
+	metrics, merr := g.loadMetrics()
+	if merr != nil {
+		return fmt.Errorf("load site metrics: %w", merr)
+	}
 	if rerr := os.RemoveAll(g.store.SiteDir()); rerr != nil {
 		return fmt.Errorf("clean site directory: %w", rerr)
 	}
-	if merr := os.MkdirAll(g.store.SiteDir(), dirPerm); merr != nil {
-		return fmt.Errorf("create site directory: %w", merr)
+	if dirErr := os.MkdirAll(g.store.SiteDir(), dirPerm); dirErr != nil {
+		return fmt.Errorf("create site directory: %w", dirErr)
 	}
 	tmpl, err := parseTemplates()
 	if err != nil {
 		return fmt.Errorf("parse templates: %w", err)
 	}
-	data := newSiteData(channels, docs, g.now().UTC().Format(generatedLayout))
+	data := newSiteData(channels, docs, g.now().UTC().Format(generatedLayout), metrics)
 	thumbs, err := g.writeThumbs(data.videos)
 	if err != nil {
 		return err
@@ -119,6 +134,40 @@ func (g *Generator) Generate() error {
 	return nil
 }
 
+// loadMetrics snapshots the last archive report and filesystem sizes. Generate
+// calls it before removing the old site directory, so the data-directory size
+// includes the previous build and never depends on the page being written.
+func (g *Generator) loadMetrics() (siteMetrics, error) {
+	metrics := siteMetrics{
+		archiveStatus:     nil,
+		dataBytes:         0,
+		mediaBytes:        0,
+		channelMediaBytes: nil,
+		limits:            g.limits,
+	}
+	status, _, err := g.store.LoadArchiveStatus()
+	if err != nil {
+		return metrics, fmt.Errorf("load archive status: %w", err)
+	}
+	metrics.archiveStatus = status
+	dataBytes, derr := g.store.DataSizeBytes()
+	if derr != nil {
+		return metrics, fmt.Errorf("measure data size: %w", derr)
+	}
+	metrics.dataBytes = dataBytes
+	mediaBytes, merr := g.store.MediaSizeBytes()
+	if merr != nil {
+		return metrics, fmt.Errorf("measure media size: %w", merr)
+	}
+	metrics.mediaBytes = mediaBytes
+	channelBytes, cerr := g.store.ChannelMediaSizes()
+	if cerr != nil {
+		return metrics, fmt.Errorf("measure channel sizes: %w", cerr)
+	}
+	metrics.channelMediaBytes = channelBytes
+	return metrics, nil
+}
+
 // writeAll writes every page of the website.
 func (g *Generator) writeAll(tmpl *template.Template, data *siteData) error {
 	steps := []struct {
@@ -131,7 +180,7 @@ func (g *Generator) writeAll(tmpl *template.Template, data *siteData) error {
 		{name: "index", run: func() error { return g.writeIndex(tmpl, data) }},
 		{name: "channels", run: func() error { return g.writeChannels(tmpl, data) }},
 		{name: "videos", run: func() error { return g.writeVideos(tmpl, data) }},
-		{name: "other", run: func() error { return g.writeOther(tmpl, data) }},
+		{name: "stats", run: func() error { return g.writeStats(tmpl, data) }},
 	}
 	for _, step := range steps {
 		if err := step.run(); err != nil {
@@ -176,12 +225,14 @@ func (g *Generator) writeRobots() error {
 	return nil
 }
 
-// writeIndex writes the landing page: all channels and the newest videos.
+// writeIndex writes the landing page: channel-mixed newest videos, all
+// channels and the other-section preview and download list.
 func (g *Generator) writeIndex(tmpl *template.Template, data *siteData) error {
 	rows := make([]videoRow, 0, landingNewestLimit)
-	for _, video := range newestVideos(data.videos, landingNewestLimit) {
+	for _, video := range mixedNewestVideos(data.videos, data.channels, landingNewestLimit) {
 		rows = append(rows, buildVideoRow(video, data, video.UploadDate))
 	}
+	otherRows := downloadedRows(videosOfSection(data.videos, model.SectionOther), data)
 	page := indexPage{
 		pageBase: pageBase{
 			Title:     "Archive",
@@ -191,14 +242,31 @@ func (g *Generator) writeIndex(tmpl *template.Template, data *siteData) error {
 			OGImage:   "",
 			OGURL:     "",
 		},
-		Channels:   data.channels,
-		Newest:     rows,
-		VideoCount: len(data.videos),
+		Channels:    data.channels,
+		Newest:      rows,
+		VideoCount:  len(data.videos),
+		OtherLast:   nil,
+		OtherVideos: nil,
+		OtherCount:  len(otherRows),
+	}
+	if len(otherRows) > 0 {
+		page.OtherLast = &otherRows[0]
+		page.OtherVideos = otherRows[1:]
 	}
 	if err := g.writePage(tmpl, "index", indexFileName, page); err != nil {
 		return fmt.Errorf("write index page: %w", err)
 	}
 	return nil
+}
+
+// downloadedRows builds video rows in last-downloaded-first order.
+func downloadedRows(videos []*model.Video, data *siteData) []videoRow {
+	sortDownloaded(videos)
+	rows := make([]videoRow, 0, len(videos))
+	for _, video := range videos {
+		rows = append(rows, buildVideoRow(video, data, shortDate(video.DownloadedAt)))
+	}
+	return rows
 }
 
 // writeChannels writes one page per channel: the newest video with an inline
@@ -238,10 +306,13 @@ func (g *Generator) writeChannels(tmpl *template.Template, data *siteData) error
 	return nil
 }
 
-// writeVideos writes one page per video with the player and the metadata.
+// writeVideos writes one page per video with the player, metadata and
+// newer/older navigation within the same channel.
 func (g *Generator) writeVideos(tmpl *template.Template, data *siteData) error {
+	neighbors := channelVideoNeighbors(data.videos)
 	for _, video := range data.videos {
 		row := buildVideoRow(video, data, video.UploadDate)
+		pair := neighbors[video.ID]
 		page := videoPage{
 			pageBase: pageBase{
 				Title:     video.Title,
@@ -253,6 +324,8 @@ func (g *Generator) writeVideos(tmpl *template.Template, data *siteData) error {
 			},
 			Video:       row,
 			Description: renderMarkdown(data.bodies[video.ID]),
+			Newer:       videoRowPointer(pair.newer, data),
+			Older:       videoRowPointer(pair.older, data),
 		}
 		relPath := videosDirName + "/" + storage.SanitizeName(video.ID) + ".html"
 		if err := g.writePage(tmpl, "video", relPath, page); err != nil {
@@ -262,37 +335,94 @@ func (g *Generator) writeVideos(tmpl *template.Template, data *siteData) error {
 	return nil
 }
 
-// writeOther writes the other section page: the last downloaded video with
-// an inline preview player, all previously downloaded videos listed.
-func (g *Generator) writeOther(tmpl *template.Template, data *siteData) error {
-	videos := videosOfSection(data.videos, model.SectionOther)
-	sortDownloaded(videos)
-	rows := make([]videoRow, 0, len(videos))
+// videoNeighbors holds the adjacent videos in newest-first channel order.
+type videoNeighbors struct {
+	newer *model.Video
+	older *model.Video
+}
+
+// channelVideoNeighbors groups channel-section videos by channel, sorts each
+// group newest first and records each video's adjacent neighbors.
+func channelVideoNeighbors(videos []*model.Video) map[string]videoNeighbors {
+	byChannel := make(map[string][]*model.Video)
 	for _, video := range videos {
-		rows = append(rows, buildVideoRow(video, data, shortDate(video.DownloadedAt)))
+		if video.Section != model.SectionChannel || video.ChannelID == "" {
+			continue
+		}
+		byChannel[video.ChannelID] = append(byChannel[video.ChannelID], video)
 	}
-	page := otherPage{
+	neighbors := make(map[string]videoNeighbors)
+	for _, channelVideos := range byChannel {
+		sortNewest(channelVideos)
+		for index, video := range channelVideos {
+			pair := videoNeighbors{newer: nil, older: nil}
+			if index > 0 {
+				pair.newer = channelVideos[index-1]
+			}
+			if index+1 < len(channelVideos) {
+				pair.older = channelVideos[index+1]
+			}
+			neighbors[video.ID] = pair
+		}
+	}
+	return neighbors
+}
+
+// videoRowPointer builds a row pointer for an optional neighboring video.
+func videoRowPointer(video *model.Video, data *siteData) *videoRow {
+	if video == nil {
+		return nil
+	}
+	row := buildVideoRow(video, data, video.UploadDate)
+	return &row
+}
+
+// writeStats writes the statistics page: current usage and limits at the top,
+// the last archive run, current totals and per-channel media/video counts.
+func (g *Generator) writeStats(tmpl *template.Template, data *siteData) error {
+	channelVideos, otherVideos := sectionCounts(data.videos)
+	status := data.metrics.archiveStatus
+	page := statsPage{
 		pageBase: pageBase{
-			Title:     "Other videos",
+			Title:     "Statistics",
 			Generated: data.generated,
 			Generator: version.Generator,
 			OGTitle:   "",
 			OGImage:   "",
 			OGURL:     "",
 		},
-		Last:   nil,
-		Videos: nil,
+		Archive:           status,
+		RunDuration:       runDuration(status),
+		DataSize:          humanize.Bytes(float64(data.metrics.dataBytes)),
+		MediaSize:         humanize.Bytes(float64(data.metrics.mediaBytes)),
+		MediaLimit:        formatGiB(data.metrics.limits.MaxTotalSizeGB),
+		KeepLimit:         keepLimitText(data.metrics.limits.MaxKeepPerChannel),
+		VideoCount:        len(data.videos),
+		ChannelVideoCount: channelVideos,
+		OtherVideoCount:   otherVideos,
+		Channels:          data.channels,
 	}
-	if len(rows) > 0 {
-		first := rows[0]
-		page.Last = &first
-		page.Videos = rows[1:]
-	}
-	relPath := otherDirName + "/" + indexFileName
-	if err := g.writePage(tmpl, "other", relPath, page); err != nil {
-		return fmt.Errorf("write other page: %w", err)
+	relPath := statsDirName + "/" + indexFileName
+	if err := g.writePage(tmpl, "stats", relPath, page); err != nil {
+		return fmt.Errorf("write stats page: %w", err)
 	}
 	return nil
+}
+
+// sectionCounts returns the number of channel-section and other-section
+// videos. Unknown sections are not counted in either group.
+func sectionCounts(videos []*model.Video) (int, int) {
+	channelVideos := 0
+	otherVideos := 0
+	for _, video := range videos {
+		switch video.Section {
+		case model.SectionChannel:
+			channelVideos++
+		case model.SectionOther:
+			otherVideos++
+		}
+	}
+	return channelVideos, otherVideos
 }
 
 // absoluteURL prefixes a site-absolute path with the configured public base

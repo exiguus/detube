@@ -27,7 +27,10 @@ func TestGoldenSite(t *testing.T) {
 	root := t.TempDir()
 	copyDir(t, "testdata/data", root)
 	store := storage.New(root)
-	generator := sitegen.NewGeneratorWithClock(store, nil, goldenClock, "https://detube.example")
+	generator := sitegen.NewGeneratorWithClock(store, nil, goldenClock, "https://detube.example", sitegen.Limits{
+		MaxTotalSizeGB:    100,
+		MaxKeepPerChannel: 25,
+	})
 	if err := generator.Generate(); err != nil {
 		t.Fatalf("generate site: %v", err)
 	}

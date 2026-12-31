@@ -166,12 +166,21 @@ func TestRunStatusRoundTrip(t *testing.T) {
 	t.Parallel()
 	store := storage.New(t.TempDir())
 	status := &model.RunStatus{
-		Type:     model.TypeRunStatus,
-		Command:  "archive",
-		Started:  "2026-12-31T12:00:00Z",
-		Finished: "2026-12-31T12:01:00Z",
-		OK:       false,
-		Error:    "boom",
+		Type:             model.TypeRunStatus,
+		Command:          "archive",
+		Started:          "2026-12-31T12:00:00Z",
+		Finished:         "2026-12-31T12:01:00Z",
+		OK:               false,
+		Error:            "boom",
+		Channels:         0,
+		ChannelsDeferred: 0,
+		OtherURLs:        0,
+		VideosBefore:     0,
+		VideosAfter:      0,
+		VideosNew:        0,
+		VideosPruned:     0,
+		FailedURLs:       0,
+		SkippedLines:     0,
 	}
 	if err := store.SaveRunStatus(status, "# status\n"); err != nil {
 		t.Fatalf("save status: %v", err)

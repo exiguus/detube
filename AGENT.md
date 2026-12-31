@@ -14,11 +14,12 @@ detube is a **personal YouTube archiver**. It should:
 2. Store all persistent state as markdown files with YAML frontmatter in the
    data directory; media files (videos, thumbnails, subtitles) live below
    `media/`.
-3. Generate a static website from the markdown data: a landing page with all
-   channels and the 5 newest videos, one page per channel (avatar, description,
-   newest video with inline preview, all others listed and linked), one page
-   per video, and an "other" section page (last downloaded preview + all
-   previous downloads).
+3. Generate a static website from the markdown data and a pre-rebuild
+   filesystem metrics snapshot: a landing page with 6 newest channel-mixed
+   videos above all channels plus the other-section preview/list, one page per
+   channel (avatar, description, newest video with inline preview, all others listed and
+   linked), video pages with Newer/Older channel navigation, and a Stats page
+   with usage, limits, the last archive run and per-channel statistics.
 4. Serve the website and the media files (`/media/`, Range requests for
    seeking) from a small Go HTTP server, so the archive can be watched in
    the browser without opening youtube.com.
@@ -38,9 +39,11 @@ All core packages are implemented, tested and lint-clean:
   digest), `help`. Loads `.env`, builds config/logger/storage, validates
   the configuration for the command at startup (`Config.Validate` hard
   errors, `FallbackWarnings` warnings), dispatches, and writes `status.md`
-  after every command. `archive`/`run` additionally check the total media
-  size against the cap and send a Telegram warning when above (best effort,
-  never fails the run).
+  after every command. `archive`/`run` also write `archive-status.md` with
+  the last archive report, including validation failures, before any sitegen
+  step; sitegen/notify leave it untouched. They additionally check the total
+  media size against the cap and send a Telegram warning when above (best
+  effort, never fails the run).
 - **HTTP server** (root package `detube`, `main.go`): `Run(cfg, logger)`
   with graceful shutdown; serves `GET /healthz`, `GET /health`,
   `GET /api/v1/status` (rate-limited), the generated static website at `/`
@@ -83,7 +86,8 @@ All core packages are implemented, tested and lint-clean:
   (`DETUBE_MAX_CHANNELS_PER_RUN`, further channels are deferred), prunes
   channels over their keep limit (`DETUBE_MAX_KEEP_PER_CHANNEL`, oldest
   first; media + metadata deleted, IDs stay in `archive.txt`), measures the
-  total media size (`MediaSizeBytes`), upserts video metadata from
+  total media size through the shared storage implementation
+  (`MediaSizeBytes`), upserts video metadata from
   info.json files (first archive wins: section and download timestamp are
   preserved), and refreshes channel video counts (channel-section videos
   only).
@@ -93,22 +97,30 @@ All core packages are implemented, tested and lint-clean:
   warning message builders, and the notify-state transitions (sent IDs
   capped at 500, size warning cooldown 24 h).
 - **`internal/sitegen`**: static website generator (html/template +
-  goldmark safe-mode markdown) into `<data>/site/`: landing page, channel
-  pages, video pages, other section page, shared CSS (dark theme), a
-  robots.txt forbidding all crawlers, deterministically generated icons
-  (play-button triangle, `icon.go`), video thumbnails converted to lossy
-  WebP (max 640px) and channel avatars to WebP (max 256px) in `image.go`;
-  source files never modified). Channel pages show the stored name,
-  safe-rendered description and avatar; landing channel rows show avatars.
-  Channels with videos but no metadata file get a synthesized page. All links are
-  site-absolute (`/...`): the site is served from the server root.
-  Rebuilds the directory from scratch each run (stale pages disappear).
-  Every page carries `noindex, nofollow, noarchive` meta tags, a generator
-  meta and a date meta; video pages carry OpenGraph tags built from
+  goldmark safe-mode markdown) into `<data>/site/`: landing page (up to 6
+  newest videos interleaved round-robin in channel-list order, then the
+  other-section preview/list), channel pages,
+  video pages with Newer/Older channel navigation, Stats page, shared CSS
+  (dark theme), a robots.txt forbidding all crawlers, deterministically
+  generated icons (play-button triangle, `icon.go`), video thumbnails converted
+  to lossy WebP (max 640px) and channel avatars to WebP (max 256px) in
+  `image.go`; source files never modified). Channel pages show the stored name,
+  safe-rendered description and avatar; landing channel rows show avatars,
+  video counts and media sizes. Channels with videos but no metadata file get
+  a synthesized page. All links are site-absolute (`/...`): the site is served
+  from the server root. Stats snapshots the last archive report and filesystem
+  sizes before removing the old site: data-directory size is the logical sum
+  of all files then present, while total/per-channel media sizes count
+  video/audio files only. Rebuilds the directory from scratch each run (stale
+  pages disappear). Every page carries `noindex, nofollow, noarchive` meta tags,
+  a generator meta and a date meta; video pages carry OpenGraph tags built from
   `WEB_BASE_URL`.
 - **`internal/storage`**, **`internal/model`**: markdown+YAML-frontmatter
-  store (atomic writes, corrupt-file quarantine, idempotent upserts),
-  domain types (Channel, Video, RunStatus, NotifyState).
+  store (atomic writes, corrupt-file quarantine, idempotent upserts), domain
+  types (Channel, Video, RunStatus, NotifyState), separate ordinary/archive
+  status persistence, and shared data/media/per-channel size measurement.
+- **`internal/humanize`**: shared human-readable byte formatting for Telegram
+  messages and generated statistics.
 - **Tooling**: Makefile, multi-stage Dockerfile (debian slim + python3 +
   ffmpeg + pinned SHA256-verified yt-dlp binary, non-root UID 1000,
   `HOME=/tmp`, `PYTHONDONTWRITEBYTECODE=1`), docker-compose (env_file +
@@ -125,17 +137,18 @@ All core packages are implemented, tested and lint-clean:
 |---|---|
 | `main.go` | Root package `detube`: `Run(cfg, logger)` server bootstrap + `newMux` handler tree. |
 | `cmd/detube/main.go` | Executable entrypoint: `os.Exit(cli.Main(os.Args[1:]))`. |
-| `internal/cli/` | Subcommand dispatch, dotenv/config loading, logger setup, status.md writing. |
+| `internal/cli/` | Subcommand dispatch, dotenv/config loading, logger setup, status.md + archive-status.md writing. |
 | `internal/api/` | Wire types for the HTTP API. |
 | `internal/config/` | Dotenv loader, `Load()` with defaults and hard caps, `validate.go` (command-scoped startup validation), `warnings.go` (fallback warnings), `proxies.go`. |
 | `internal/urls/` | URL list file parsing + channel/other classification. |
 | `internal/ytdlp/` | yt-dlp runner, JSON types/parsers, default yt-dlp.conf. |
-| `internal/archiver/` | Archive run orchestration, media dir scanning, metadata upserts, archive.txt self-heal, retention pruning, media size measurement. |
+| `internal/archiver/` | Archive run orchestration, media dir scanning, metadata upserts, archive.txt self-heal, retention pruning, shared media size measurement. |
 | `internal/notify/` | Telegram sender + digest/size-warning logic and notify-state transitions. |
 | `internal/handler/` | HTTP handlers: health/status, static site serving, media serving, client IP extraction. |
-| `internal/sitegen/` | Static website generator (templates, data builders, thumbnail/avatar WebP conversion, generated icons). |
-| `internal/storage/` | Markdown + YAML frontmatter persistence. |
+| `internal/sitegen/` | Static website generator (landing/channel/video/Stats templates, navigation, metrics snapshot, thumbnail/avatar WebP conversion, generated icons). |
+| `internal/storage/` | Markdown + YAML frontmatter persistence and data/media/per-channel size measurement. |
 | `internal/model/` | Domain types stored as markdown frontmatter. |
+| `internal/humanize/` | Shared byte-size formatting for Telegram and Stats. |
 | `internal/ratelimit/` | Per-client rate limiter (web service). |
 | `internal/version/` | Application identity constants (module path, name, version). Bump `Version` on release; keep `Module` in sync with go.mod. After a bump, regenerate the sitegen goldens (the generator meta tag changes on every page). |
 | `scripts/` | Host cron job scripts (`archive-update.sh`, `site-rebuild.sh`, `daily-notify.sh`, `lib.sh`) + `crontab.example`. |
@@ -153,6 +166,7 @@ urls.txt                     URL list (channels + videos/playlists), # comments
 yt-dlp.conf                  yt-dlp configuration (written on first run, editable)
 archive.txt                  yt-dlp download archive (downloaded video IDs)
 status.md                    outcome of the last executed command
+archive-status.md            outcome + report counters of the last archive run
 notify-state.md              notified video IDs + last digest/size-warning timestamps
 .cache/                      yt-dlp cache (incl. the EJS challenge solver script)
 channels/<channel_id>.md     channel name, description, avatar URL/file and counts
@@ -317,7 +331,8 @@ Enforced by `.golangci.yml` (very strict — run `make lint` before finishing):
   Telegram/state failures fail the notify command (its whole purpose is
   sending) and are recorded in `status.md`.
 - The archive size check runs after every `archive`/`run`: total media
-  bytes (`archiver.MediaSizeBytes`, video/audio files only) above
+  bytes (`archiver.MediaSizeBytes`, backed by the shared
+  `storage.MediaSizeBytes`, video/audio files only) above
   `DETUBE_MAX_TOTAL_SIZE_GB` (default 100 GiB) logs a warning and sends a
   Telegram message when credentials are configured — at most once per 24 h
   (`notify-state.md`). Size-check and send failures are logged and **never
@@ -336,8 +351,10 @@ Enforced by `.golangci.yml` (very strict — run `make lint` before finishing):
   (both also hard errors in `Config.Validate` for archive/run), unwritable
   data directory, metadata write failures.
 - After every command, `status.md` records the outcome so failed cron runs
-  stay visible after the fact. Status writing is best effort and never
-  changes the exit code.
+  stay visible after the fact. `archive`/`run` also record the outcome and
+  report counters in `archive-status.md`, including validation failures;
+  sitegen reads that file for Stats and never overwrites it. Both status
+  writes are best effort and never change the exit code.
 
 ### Startup config validation
 
@@ -382,11 +399,14 @@ Empty values never warn: they mean "use the default" by design.
   every command. List operations skip corrupt files instead of aborting;
   single loads treat a corrupt file like a missing one so the next save
   rebuilds it. Real I/O errors (permissions, disk) still abort.
-- The static website (`site/`) is a pure function of the markdown files:
-  regenerate it after data changes (`sitegen` or the `run` pipeline); it
-  rebuilds from scratch so stale pages disappear. Video files are **not**
-  copied into the site — pages link to `/media/` paths served by the Go
-  server.
+- The static website (`site/`) is generated from the markdown files plus a
+  filesystem metrics snapshot: regenerate it after data changes (`sitegen` or
+  the `run` pipeline); it rebuilds from scratch so stale pages disappear.
+  Stats measures sizes before the old site is removed. The data-directory sum
+  includes any previous site and caches, so it can change between consecutive
+  sitegen runs; total/per-channel media sizes use the same video/audio-only
+  metric as the size cap. Video files are **not** copied into the site — pages
+  link to `/media/` paths served by the Go server.
 
 ### Secrets & sensitive data
 

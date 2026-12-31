@@ -1,5 +1,6 @@
 // Package storage reads and writes the markdown files with YAML frontmatter
-// that hold all persistent detube state (channels, videos, run status).
+// that hold all persistent detube state (channels, videos, run status), and
+// measures data-directory, media and per-channel file sizes.
 package storage
 
 import (
@@ -30,6 +31,7 @@ const (
 	mediaDirName        = "media"
 	siteDirName         = "site"
 	statusFileName      = "status.md"
+	archiveStatusName   = "archive-status.md"
 	archiveFileName     = "archive.txt"
 	confFileName        = "yt-dlp.conf"
 	notifyStateFileName = "notify-state.md"
@@ -90,6 +92,11 @@ func (s *Store) Root() string {
 // StatusPath returns the path of the last-run status file.
 func (s *Store) StatusPath() string {
 	return filepath.Join(s.root, statusFileName)
+}
+
+// ArchiveStatusPath returns the path of the last archive run status file.
+func (s *Store) ArchiveStatusPath() string {
+	return filepath.Join(s.root, archiveStatusName)
 }
 
 // SiteDir returns the directory the static website is generated into.
@@ -302,6 +309,26 @@ func (s *Store) LoadRunStatus() (*model.RunStatus, string, error) {
 // SaveRunStatus writes the last-run status file.
 func (s *Store) SaveRunStatus(status *model.RunStatus, body string) error {
 	return s.WriteMarkdown(s.StatusPath(), status, body)
+}
+
+// LoadArchiveStatus loads the last archive run status file. It returns nil
+// (without error) when the file does not exist yet or was quarantined as
+// corrupt.
+func (s *Store) LoadArchiveStatus() (*model.RunStatus, string, error) {
+	var status model.RunStatus
+	body, err := s.ReadMarkdown(s.ArchiveStatusPath(), &status)
+	if err != nil {
+		if isAbsent(err) {
+			return nil, "", nil
+		}
+		return nil, "", err
+	}
+	return &status, body, nil
+}
+
+// SaveArchiveStatus writes the last archive run status file.
+func (s *Store) SaveArchiveStatus(status *model.RunStatus, body string) error {
+	return s.WriteMarkdown(s.ArchiveStatusPath(), status, body)
 }
 
 // LoadNotifyState loads the notification state file. It returns nil (without

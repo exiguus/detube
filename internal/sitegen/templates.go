@@ -3,6 +3,8 @@ package sitegen
 import (
 	"fmt"
 	"html/template"
+
+	"github.com/exiguus/detube/internal/model"
 )
 
 // pageBase carries the data every page shares.
@@ -15,12 +17,15 @@ type pageBase struct {
 	OGURL     string
 }
 
-// indexPage is the landing page: all channels and the newest videos.
+// indexPage is the landing page: newest videos, channels and other videos.
 type indexPage struct {
 	pageBase
-	Channels   []channelRow
-	Newest     []videoRow
-	VideoCount int
+	Channels    []channelRow
+	Newest      []videoRow
+	VideoCount  int
+	OtherLast   *videoRow
+	OtherVideos []videoRow
+	OtherCount  int
 }
 
 // channelPage is one channel page: the newest video with an inline preview,
@@ -33,24 +38,36 @@ type channelPage struct {
 	Videos      []videoRow
 }
 
-// videoPage is one video page with the player and the metadata.
+// videoPage is one video page with the player, metadata and channel
+// navigation.
 type videoPage struct {
 	pageBase
 	Video       videoRow
 	Description template.HTML
+	Newer       *videoRow
+	Older       *videoRow
 }
 
-// otherPage is the other section page: the last downloaded video with an
-// inline preview, all previously downloaded videos listed.
-type otherPage struct {
+// statsPage is the statistics page: current usage and limits, the last
+// archive run, archive totals and per-channel statistics.
+type statsPage struct {
 	pageBase
-	Last   *videoRow
-	Videos []videoRow
+	Archive           *model.RunStatus
+	RunDuration       string
+	DataSize          string
+	MediaSize         string
+	MediaLimit        string
+	KeepLimit         string
+	VideoCount        int
+	ChannelVideoCount int
+	OtherVideoCount   int
+	Channels          []channelRow
 }
 
 // parseTemplates parses the page templates.
 func parseTemplates() (*template.Template, error) {
-	tmpl, err := template.New("detube").Parse(templateSource)
+	functions := template.FuncMap{"plural": plural}
+	tmpl, err := template.New("detube").Funcs(functions).Parse(templateSource)
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
@@ -78,7 +95,7 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header><nav><a class="brand" href="/index.html">detube</a><a href="/other/index.html">Other</a></nav></header>
+<header><nav><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
 <main>
 {{ end }}
 {{ define "foot" }}</main>
@@ -99,14 +116,7 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 {{ end }}
 {{ define "index" }}{{ template "head" . }}
 <h1>Your video archive</h1>
-<p class="muted">{{ .VideoCount }} videos · {{ len .Channels }} channels</p>
-<h2>Channels</h2>
-{{ if .Channels }}<ul class="channels">
-{{ range .Channels }}<li>
-{{ if .Avatar }}<img class="channel-avatar" src="{{ .Avatar }}" alt="" width="48" height="48" loading="lazy">{{ end }}
-<span class="channel-summary"><a href="{{ .File }}">{{ .Name }}</a><br><span class="muted">{{ .VideoCount }} videos{{ if .LastArchivedAt }} · archived {{ .LastArchivedAt }}{{ end }}</span></span>
-{{ if .WebpageURL }}<a class="ext" href="{{ .WebpageURL }}" rel="noopener">original</a>{{ end }}</li>
-{{ end }}</ul>{{ else }}<p>No channels yet. Add channel URLs to <code>urls.txt</code> and run <code>detube run</code>.</p>{{ end }}
+<p class="muted">{{ .VideoCount }} {{ plural .VideoCount "video" }} · {{ len .Channels }} {{ plural (len .Channels) "channel" }}</p>
 <h2>Newest videos</h2>
 {{ if .Newest }}<div class="grid">
 {{ range .Newest }}<figure class="card">
@@ -114,12 +124,26 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 <figcaption><a href="{{ .File }}">{{ .Title }}</a><br><span class="muted">{{ .Channel }} · {{ .UploadDate }} · {{ .Duration }}</span></figcaption>
 </figure>
 {{ end }}</div>{{ else }}<p class="muted">No videos archived yet.</p>{{ end }}
+<h2>Channels</h2>
+{{ if .Channels }}<ul class="channels">
+{{ range .Channels }}<li>
+{{ if .Avatar }}<img class="channel-avatar" src="{{ .Avatar }}" alt="" width="48" height="48" loading="lazy">{{ end }}
+<span class="channel-summary"><a href="{{ .File }}">{{ .Name }}</a><br><span class="muted">{{ .VideoCount }} {{ plural .VideoCount "video" }} · {{ .MediaSize }}{{ if .LastArchivedAt }} · archived {{ .LastArchivedAt }}{{ end }}</span></span>
+{{ if .WebpageURL }}<a class="ext" href="{{ .WebpageURL }}" rel="noopener">original</a>{{ end }}</li>
+{{ end }}</ul>{{ else }}<p>No channels yet. Add channel URLs to <code>urls.txt</code> and run <code>detube run</code>.</p>{{ end }}
+<h2>Other videos{{ if .OtherCount }} ({{ .OtherCount }}){{ end }}</h2>
+<p class="muted">Single videos and playlists from <code>urls.txt</code>.</p>
+{{ if .OtherLast }}<h3>Last downloaded</h3>
+{{ template "player" .OtherLast }}
+{{ if .OtherVideos }}<h3>Previously downloaded</h3>
+{{ template "videolist" .OtherVideos }}{{ end }}
+{{ else }}<p class="muted">No other videos archived yet.</p>{{ end }}
 {{ template "foot" . }}{{ end }}
 {{ define "channel" }}{{ template "head" . }}
 <div class="channel-header">
 {{ if .Channel.Avatar }}<img class="channel-avatar channel-avatar-large" src="{{ .Channel.Avatar }}" alt="" width="128" height="128">{{ end }}
 <div><h1>{{ .Channel.Name }}</h1>
-<p class="muted">{{ .Channel.VideoCount }} videos{{ if .Channel.LastArchivedAt }} · last archived {{ .Channel.LastArchivedAt }}{{ end }}{{ if .Channel.WebpageURL }} · <a href="{{ .Channel.WebpageURL }}" rel="noopener">original channel</a>{{ end }}</p></div>
+<p class="muted">{{ .Channel.VideoCount }} {{ plural .Channel.VideoCount "video" }}{{ if .Channel.LastArchivedAt }} · last archived {{ .Channel.LastArchivedAt }}{{ end }}{{ if .Channel.WebpageURL }} · <a href="{{ .Channel.WebpageURL }}" rel="noopener">original channel</a>{{ end }}</p></div>
 </div>
 {{ if .Description }}<h2>About</h2>
 <div class="description">{{ .Description }}</div>{{ end }}
@@ -131,6 +155,10 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 {{ define "video" }}{{ template "head" . }}
 <h1>{{ .Video.Title }}</h1>
 {{ template "player" .Video }}
+{{ if or .Newer .Older }}<nav class="video-nav" aria-label="Channel video navigation">
+{{ if .Newer }}<a rel="prev" href="{{ .Newer.File }}">Newer: {{ .Newer.Title }}</a>{{ end }}
+{{ if .Older }}<a class="older" rel="next" href="{{ .Older.File }}">Older: {{ .Older.Title }}</a>{{ end }}
+</nav>{{ end }}
 <table class="meta">
 {{ if .Video.Channel }}<tr><th>Channel</th><td>{{ if .Video.ChannelFile }}<a href="{{ .Video.ChannelFile }}">{{ .Video.Channel }}</a>{{ else }}{{ .Video.Channel }}{{ end }}</td></tr>{{ end }}
 {{ if .Video.UploadDate }}<tr><th>Uploaded</th><td>{{ .Video.UploadDate }}</td></tr>{{ end }}
@@ -141,13 +169,41 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 {{ if .Description }}<h2>Description</h2>
 <div class="description">{{ .Description }}</div>{{ end }}
 {{ template "foot" . }}{{ end }}
-{{ define "other" }}{{ template "head" . }}
-<h1>Other videos</h1>
-<p class="muted">Single videos and playlists from <code>urls.txt</code>.</p>
-{{ if .Last }}<h2>Last downloaded</h2>
-{{ template "player" .Last }}{{ end }}
-<h2>Previously downloaded</h2>
-{{ template "videolist" .Videos }}
+{{ define "stats" }}{{ template "head" . }}
+<h1>Statistics</h1>
+<section class="usage" aria-labelledby="usage-heading">
+<h2 id="usage-heading">Current usage and limits</h2>
+<table class="meta usage-table"><tbody>
+<tr><th scope="row">Data directory</th><td>{{ .DataSize }} <span class="muted">(file sizes before this rebuild)</span></td></tr>
+<tr><th scope="row">Downloaded media</th><td>{{ .MediaSize }} / {{ .MediaLimit }} <span class="muted">(video/audio files; DETUBE_MAX_TOTAL_SIZE_GB)</span></td></tr>
+<tr><th scope="row">Archive totals</th><td>{{ .VideoCount }} {{ plural .VideoCount "video" }} ({{ .ChannelVideoCount }} {{ plural .ChannelVideoCount "channel video" }}, {{ .OtherVideoCount }} {{ plural .OtherVideoCount "other video" }}) · {{ len .Channels }} {{ plural (len .Channels) "channel" }}</td></tr>
+<tr><th scope="row">Per-channel keep limit</th><td>{{ .KeepLimit }} <span class="muted">(DETUBE_MAX_KEEP_PER_CHANNEL)</span></td></tr>
+</tbody></table>
+</section>
+<h2>Last archive run</h2>
+{{ if .Archive }}<table class="meta"><tbody>
+<tr><th scope="row">Result</th><td>{{ if .Archive.OK }}ok{{ else }}failed{{ end }}</td></tr>
+<tr><th scope="row">Started</th><td>{{ .Archive.Started }}</td></tr>
+<tr><th scope="row">Finished</th><td>{{ .Archive.Finished }}</td></tr>
+{{ if .RunDuration }}<tr><th scope="row">Duration</th><td>{{ .RunDuration }}</td></tr>{{ end }}
+<tr><th scope="row">Channels processed</th><td>{{ .Archive.Channels }}</td></tr>
+<tr><th scope="row">Channels deferred</th><td>{{ .Archive.ChannelsDeferred }}</td></tr>
+<tr><th scope="row">Other URLs</th><td>{{ .Archive.OtherURLs }}</td></tr>
+<tr><th scope="row">Videos before / after</th><td>{{ .Archive.VideosBefore }} / {{ .Archive.VideosAfter }}</td></tr>
+<tr><th scope="row">New videos</th><td>{{ .Archive.VideosNew }}</td></tr>
+<tr><th scope="row">Pruned videos</th><td>{{ .Archive.VideosPruned }}</td></tr>
+<tr><th scope="row">Failed URLs</th><td>{{ .Archive.FailedURLs }}</td></tr>
+<tr><th scope="row">Skipped lines</th><td>{{ .Archive.SkippedLines }}</td></tr>
+{{ if .Archive.Error }}<tr><th scope="row">Error</th><td>{{ .Archive.Error }}</td></tr>{{ end }}
+</tbody></table>{{ else }}<p class="muted">No archive run recorded yet. Run <code>detube archive</code> or <code>detube run</code>.</p>{{ end }}
+<h2>Channels ({{ len .Channels }})</h2>
+{{ if .Channels }}<div class="table-scroll"><table class="stats-table">
+<thead><tr><th scope="col">Channel</th><th scope="col">Media</th><th scope="col">Videos</th><th scope="col">Keep limit</th></tr></thead>
+<tbody>{{ range .Channels }}<tr>
+<td>{{ if .Avatar }}<img class="channel-avatar stats-avatar" src="{{ .Avatar }}" alt="" width="40" height="40" loading="lazy">{{ end }}<a href="{{ .File }}">{{ .Name }}</a></td>
+<td>{{ .MediaSize }}</td><td>{{ .VideoCount }}</td><td>{{ $.KeepLimit }}</td>
+</tr>{{ end }}</tbody>
+</table></div>{{ else }}<p class="muted">No channels archived yet.</p>{{ end }}
 {{ template "foot" . }}{{ end }}
 `
 
@@ -172,19 +228,20 @@ body {
 }
 main { max-width: 64rem; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
 header { border-bottom: 1px solid var(--border); }
-nav {
+header nav {
   max-width: 64rem; margin: 0 auto; padding: 0.75rem 1.25rem;
   display: flex; gap: 1.25rem; align-items: baseline;
 }
-nav a { color: var(--fg); text-decoration: none; }
-nav a:hover { color: var(--accent); }
-nav .brand { font-weight: 700; font-size: 1.15rem; }
+header nav a { color: var(--fg); text-decoration: none; }
+header nav a:hover { color: var(--accent); }
+header nav .brand { font-weight: 700; font-size: 1.15rem; }
 a { color: var(--accent); }
 h1 { font-size: 1.6rem; margin: 1.5rem 0 0.5rem; }
 h2 {
   font-size: 1.2rem; margin: 2rem 0 0.75rem;
   border-bottom: 1px solid var(--border); padding-bottom: 0.25rem;
 }
+h3 { font-size: 1rem; margin: 1.5rem 0 0.5rem; }
 .muted { color: var(--muted); font-size: 0.875rem; }
 ul.channels, ul.videos { list-style: none; padding: 0; margin: 0; }
 ul.channels li, ul.videos li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
@@ -211,12 +268,24 @@ ul.videos li .when { display: inline-block; min-width: 6.5rem; }
 .player { margin: 1rem 0; }
 .player video { width: 100%; max-height: 70vh; background: #000; border-radius: 0.5rem; }
 .player figcaption { margin-top: 0.5rem; }
+.video-nav { display: flex; gap: 1rem; justify-content: space-between; margin: 1rem 0; }
+.video-nav .older { margin-left: auto; text-align: right; }
 table.meta { border-collapse: collapse; margin: 1rem 0; }
 table.meta th {
   text-align: left; color: var(--muted); font-weight: 500;
   padding: 0.2rem 1rem 0.2rem 0; vertical-align: top;
 }
 table.meta td { padding: 0.2rem 0; word-break: break-all; }
+.usage-table { width: 100%; }
+.table-scroll { overflow-x: auto; }
+.stats-table { border-collapse: collapse; width: 100%; }
+.stats-table th, .stats-table td {
+  padding: 0.5rem; border-bottom: 1px solid var(--border);
+  text-align: left; vertical-align: middle;
+}
+.stats-table th { color: var(--muted); font-weight: 500; }
+.stats-table th:not(:first-child), .stats-table td:not(:first-child) { text-align: right; }
+.stats-avatar { width: 2.5rem; height: 2.5rem; margin-right: 0.5rem; vertical-align: middle; }
 .description { max-width: 45rem; }
 code { background: var(--card); padding: 0.1rem 0.3rem; border-radius: 0.25rem; }
 footer {

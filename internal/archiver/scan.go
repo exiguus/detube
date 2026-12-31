@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/exiguus/detube/internal/model"
+	"github.com/exiguus/detube/internal/storage"
 	"github.com/exiguus/detube/internal/ytdlp"
 )
 
@@ -70,24 +71,13 @@ func groupByVideoID(entries []os.DirEntry) map[string]*scannedFile {
 		switch {
 		case strings.HasSuffix(name, ".info.json"):
 			group.infoPath = name
-		case isMediaExt(ext):
+		case storage.IsVideoAudioExt(ext):
 			group.mediaPath = name
 		case isImageExt(ext):
 			group.thumbPath = name
 		}
 	}
 	return groups
-}
-
-// isMediaExt reports whether ext is a video or audio file extension.
-func isMediaExt(ext string) bool {
-	switch ext {
-	case "mp4", "m4v", "webm", "mkv", "mov", "avi", "ts", "flv", "mpg", "mpeg", "3gp",
-		"m4a", "mp3", "opus", "ogg", "oga", "wav", "flac", "aac":
-		return true
-	default:
-		return false
-	}
 }
 
 // isImageExt reports whether ext is an image file extension.

@@ -3,13 +3,32 @@ package sitegen
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/exiguus/detube/internal/humanize"
 	"github.com/exiguus/detube/internal/model"
 	"github.com/exiguus/detube/internal/storage"
 )
 
-// siteData holds everything loaded from the markdown files for one build.
+// Limits are the archive limits displayed on the statistics page.
+type Limits struct {
+	MaxTotalSizeGB    float64
+	MaxKeepPerChannel int
+}
+
+// siteMetrics is the filesystem and last-run snapshot for one site build.
+type siteMetrics struct {
+	archiveStatus     *model.RunStatus
+	dataBytes         int64
+	mediaBytes        int64
+	channelMediaBytes map[string]int64
+	limits            Limits
+}
+
+// siteData holds everything loaded from the markdown files and the metrics
+// snapshot for one build.
 type siteData struct {
 	channels     []channelRow
 	videos       []*model.Video
@@ -17,6 +36,7 @@ type siteData struct {
 	thumbs       map[string]string
 	channelFiles map[string]string
 	generated    string
+	metrics      siteMetrics
 }
 
 // channelRow is one channel as shown on the landing and channel pages.
@@ -29,6 +49,8 @@ type channelRow struct {
 	URL            string
 	WebpageURL     string
 	VideoCount     int
+	MediaBytes     int64
+	MediaSize      string
 	LastArchivedAt string
 }
 
@@ -51,11 +73,17 @@ type videoRow struct {
 	DownloadedAt string
 }
 
-// newSiteData builds the site data from the stored channels and video docs.
-// Channels that have videos but no metadata file (e.g. deleted by hand) get
-// a synthesized minimal entry so they still receive a page. Video counts
-// are computed from the videos, not trusted from the metadata files.
-func newSiteData(channels []*model.Channel, docs []storage.VideoDoc, generated string) *siteData {
+// newSiteData builds the site data from the stored channels, video docs and
+// metrics snapshot. Channels that have videos but no metadata file (e.g.
+// deleted by hand) get a synthesized minimal entry so they still receive a
+// page. Video counts are computed from the videos, not trusted from the
+// metadata files.
+func newSiteData(
+	channels []*model.Channel,
+	docs []storage.VideoDoc,
+	generated string,
+	metrics siteMetrics,
+) *siteData {
 	videos := make([]*model.Video, 0, len(docs))
 	bodies := make(map[string]string, len(docs))
 	for _, doc := range docs {
@@ -101,6 +129,7 @@ func newSiteData(channels []*model.Channel, docs []storage.VideoDoc, generated s
 		}
 		file := "/" + channelsDirName + "/" + storage.SanitizeName(channel.ID) + ".html"
 		channelFiles[channel.ID] = file
+		mediaBytes := metrics.channelMediaBytes[storage.SanitizeName(channel.ID)]
 		rows = append(rows, channelRow{
 			ID:             channel.ID,
 			Name:           name,
@@ -110,6 +139,8 @@ func newSiteData(channels []*model.Channel, docs []storage.VideoDoc, generated s
 			URL:            channel.URL,
 			WebpageURL:     channel.WebpageURL,
 			VideoCount:     counts[channel.ID],
+			MediaBytes:     mediaBytes,
+			MediaSize:      humanize.Bytes(float64(mediaBytes)),
 			LastArchivedAt: shortDate(channel.LastArchivedAt),
 		})
 	}
@@ -128,6 +159,7 @@ func newSiteData(channels []*model.Channel, docs []storage.VideoDoc, generated s
 		thumbs:       map[string]string{},
 		channelFiles: channelFiles,
 		generated:    generated,
+		metrics:      metrics,
 	}
 }
 
@@ -177,14 +209,41 @@ func videosOfSection(videos []*model.Video, section string) []*model.Video {
 	return out
 }
 
-// newestVideos returns up to limit videos sorted newest first (upload date,
-// then download date, then ID).
-func newestVideos(videos []*model.Video, limit int) []*model.Video {
-	out := make([]*model.Video, len(videos))
-	copy(out, videos)
-	sortNewest(out)
-	if len(out) > limit {
-		out = out[:limit]
+// mixedNewestVideos returns up to limit channel-section videos, interleaving
+// channels in the supplied display order. Each round takes the next newest
+// video from every channel; exhausted channels are skipped. Other-section
+// videos are excluded even when their metadata names a channel.
+func mixedNewestVideos(videos []*model.Video, channels []channelRow, limit int) []*model.Video {
+	if limit <= 0 {
+		return nil
+	}
+	byChannel := make(map[string][]*model.Video)
+	for _, video := range videos {
+		if video.Section != model.SectionChannel || video.ChannelID == "" {
+			continue
+		}
+		byChannel[video.ChannelID] = append(byChannel[video.ChannelID], video)
+	}
+	for channelID := range byChannel {
+		sortNewest(byChannel[channelID])
+	}
+	out := make([]*model.Video, 0, limit)
+	for index := 0; len(out) < limit; index++ {
+		added := false
+		for _, channel := range channels {
+			group := byChannel[channel.ID]
+			if index >= len(group) {
+				continue
+			}
+			out = append(out, group[index])
+			added = true
+			if len(out) == limit {
+				break
+			}
+		}
+		if !added {
+			break
+		}
 	}
 	return out
 }
@@ -246,4 +305,47 @@ func shortDate(timestamp string) string {
 		return timestamp[:dateLen]
 	}
 	return timestamp
+}
+
+// formatGiB formats a configured GiB limit without exponent notation. Values
+// up to zero mean the limit is disabled.
+func formatGiB(value float64) string {
+	if value <= 0 {
+		return "off"
+	}
+	return strconv.FormatFloat(value, 'f', -1, 64) + " GiB"
+}
+
+// plural returns word unchanged for a count of one and with an s otherwise.
+func plural(count int, word string) string {
+	if count == 1 {
+		return word
+	}
+	return word + "s"
+}
+
+// keepLimitText formats the per-channel video keep limit for display.
+func keepLimitText(limit int) string {
+	if limit <= 0 {
+		return "off"
+	}
+	return strconv.Itoa(limit) + " " + plural(limit, "video")
+}
+
+// runDuration returns the elapsed whole seconds of an archive run as m:ss or
+// h:mm:ss. Missing, invalid or negative timestamps yield an empty string.
+func runDuration(status *model.RunStatus) string {
+	if status == nil {
+		return ""
+	}
+	started, startErr := time.Parse(time.RFC3339, status.Started)
+	finished, finishErr := time.Parse(time.RFC3339, status.Finished)
+	if startErr != nil || finishErr != nil || finished.Before(started) {
+		return ""
+	}
+	seconds := int64(finished.Sub(started) / time.Second)
+	if seconds == 0 {
+		return "0:00"
+	}
+	return formatDuration(int(seconds))
 }

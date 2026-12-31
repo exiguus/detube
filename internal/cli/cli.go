@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -90,7 +91,7 @@ func Main(args []string) int {
 	store := storage.New(cfg.DataDir)
 	logConfigWarnings(ctx, command, logger)
 	started := time.Now()
-	runErr := runCommand(ctx, command, cfg, store, logger)
+	runErr := runCommand(ctx, command, cfg, store, logger, started)
 	for _, file := range store.CorruptFiles() {
 		logger.WarnContext(ctx, "quarantined corrupt markdown file",
 			slog.String("path", file.Path), slog.Any("err", file.Err))
@@ -144,12 +145,21 @@ func writeRunStatus(
 	finished time.Time,
 ) {
 	status := &model.RunStatus{
-		Type:     model.TypeRunStatus,
-		Command:  result.Command,
-		Started:  result.Started.UTC().Format(time.RFC3339),
-		Finished: finished.UTC().Format(time.RFC3339),
-		OK:       result.Err == nil,
-		Error:    "",
+		Type:             model.TypeRunStatus,
+		Command:          result.Command,
+		Started:          result.Started.UTC().Format(time.RFC3339),
+		Finished:         finished.UTC().Format(time.RFC3339),
+		OK:               result.Err == nil,
+		Error:            "",
+		Channels:         0,
+		ChannelsDeferred: 0,
+		OtherURLs:        0,
+		VideosBefore:     0,
+		VideosAfter:      0,
+		VideosNew:        0,
+		VideosPruned:     0,
+		FailedURLs:       0,
+		SkippedLines:     0,
 	}
 	outcome := "ok"
 	if result.Err != nil {
@@ -177,17 +187,24 @@ func logConfigWarnings(ctx context.Context, command string, logger *slog.Logger)
 
 // runCommand validates the configuration for the given command and then
 // dispatches it. Validation failures are returned like any other command
-// failure so they are recorded in status.md; unknown commands pass
-// validation and are reported by dispatch as usage errors.
+// failure so they are recorded in status.md; archive/run validation failures
+// also update archive-status.md. Unknown commands pass validation and are
+// reported by dispatch as usage errors.
 func runCommand(
 	ctx context.Context,
 	command string,
 	cfg config.Config,
 	store *storage.Store,
 	logger *slog.Logger,
+	started time.Time,
 ) error {
 	if err := cfg.Validate(command); err != nil {
-		return fmt.Errorf("invalid configuration: %w", err)
+		wrapped := fmt.Errorf("invalid configuration: %w", err)
+		if command == config.CommandArchive || command == config.CommandRun {
+			result := commandResult{Command: config.CommandArchive, Err: wrapped, Started: started}
+			writeArchiveStatus(ctx, store, logger, result, time.Now(), nil)
+		}
+		return wrapped
 	}
 	return dispatch(ctx, command, cfg, store, logger)
 }
@@ -221,12 +238,27 @@ func dispatch(
 
 // runArchive downloads new videos for all URLs in the URL list file,
 // updates the markdown metadata and checks the total media size against the
-// configured cap (warning log + optional Telegram warning).
+// configured cap (warning log + optional Telegram warning). It persists the
+// report before returning so a following sitegen step can render it.
 func runArchive(ctx context.Context, cfg config.Config, store *storage.Store, logger *slog.Logger) error {
+	started := time.Now()
+	report, err := executeArchive(ctx, cfg, store, logger)
+	result := commandResult{Command: config.CommandArchive, Err: err, Started: started}
+	writeArchiveStatus(ctx, store, logger, result, time.Now(), report)
+	return err
+}
+
+// executeArchive performs one archive run and its best-effort size check.
+func executeArchive(
+	ctx context.Context,
+	cfg config.Config,
+	store *storage.Store,
+	logger *slog.Logger,
+) (*archiver.Report, error) {
 	runner := archiver.New(cfg.Archive, store, logger)
 	report, err := runner.Run(ctx)
 	if err != nil {
-		return fmt.Errorf("archive: %w", err)
+		return report, fmt.Errorf("archive: %w", err)
 	}
 	logger.InfoContext(ctx, "archive finished",
 		slog.Int("channels", report.Channels),
@@ -239,12 +271,90 @@ func runArchive(ctx context.Context, cfg config.Config, store *storage.Store, lo
 		slog.Int("failed_urls", report.FailedURLs),
 		slog.Int("skipped_lines", report.SkippedLines))
 	checkArchiveSize(ctx, cfg, store, runner, logger)
-	return nil
+	return report, nil
+}
+
+// writeArchiveStatus saves the last archive report separately from status.md
+// so sitegen and notify commands cannot erase it. Write failures are logged
+// and otherwise ignored: observability must not break the archive run.
+func writeArchiveStatus(
+	ctx context.Context,
+	store *storage.Store,
+	logger *slog.Logger,
+	result commandResult,
+	finished time.Time,
+	report *archiver.Report,
+) {
+	status := &model.RunStatus{
+		Type:             model.TypeArchiveStatus,
+		Command:          result.Command,
+		Started:          result.Started.UTC().Format(time.RFC3339),
+		Finished:         finished.UTC().Format(time.RFC3339),
+		OK:               result.Err == nil,
+		Error:            "",
+		Channels:         0,
+		ChannelsDeferred: 0,
+		OtherURLs:        0,
+		VideosBefore:     0,
+		VideosAfter:      0,
+		VideosNew:        0,
+		VideosPruned:     0,
+		FailedURLs:       0,
+		SkippedLines:     0,
+	}
+	if result.Err != nil {
+		status.Error = result.Err.Error()
+	}
+	setArchiveReport(status, report)
+	if serr := store.SaveArchiveStatus(status, archiveStatusBody(status)); serr != nil {
+		logger.WarnContext(ctx, "write archive status failed", slog.Any("err", serr))
+	}
+}
+
+// setArchiveReport copies the counters of one archive run into its status.
+func setArchiveReport(status *model.RunStatus, report *archiver.Report) {
+	if report == nil {
+		return
+	}
+	status.Channels = report.Channels
+	status.ChannelsDeferred = report.ChannelsDeferred
+	status.OtherURLs = report.OtherURLs
+	status.VideosBefore = report.VideosBefore
+	status.VideosAfter = report.VideosAfter
+	status.VideosNew = report.VideosNew
+	status.VideosPruned = report.VideosPruned
+	status.FailedURLs = report.FailedURLs
+	status.SkippedLines = report.SkippedLines
+}
+
+// archiveStatusBody renders the human-readable body of archive-status.md.
+func archiveStatusBody(status *model.RunStatus) string {
+	outcome := "ok"
+	if !status.OK {
+		outcome = "failed: " + status.Error
+	}
+	return "# detube archive status\n\n" +
+		"- Command: `" + status.Command + "`\n" +
+		"- Started: " + status.Started + "\n" +
+		"- Finished: " + status.Finished + "\n" +
+		"- Result: " + outcome + "\n" +
+		"- Channels: " + strconv.Itoa(status.Channels) + "\n" +
+		"- Channels deferred: " + strconv.Itoa(status.ChannelsDeferred) + "\n" +
+		"- Other URLs: " + strconv.Itoa(status.OtherURLs) + "\n" +
+		"- Videos before: " + strconv.Itoa(status.VideosBefore) + "\n" +
+		"- Videos after: " + strconv.Itoa(status.VideosAfter) + "\n" +
+		"- New videos: " + strconv.Itoa(status.VideosNew) + "\n" +
+		"- Pruned videos: " + strconv.Itoa(status.VideosPruned) + "\n" +
+		"- Failed URLs: " + strconv.Itoa(status.FailedURLs) + "\n" +
+		"- Skipped lines: " + strconv.Itoa(status.SkippedLines) + "\n"
 }
 
 // runSitegen generates the static website from the markdown data.
 func runSitegen(ctx context.Context, cfg config.Config, store *storage.Store, logger *slog.Logger) error {
-	generator := sitegen.NewGenerator(store, logger, cfg.Web.BaseURL)
+	generator := sitegen.NewGenerator(store, logger, cfg.Web.BaseURL, sitegen.Limits{
+		MaxTotalSizeGB:    cfg.Archive.MaxTotalSizeGB,
+		MaxKeepPerChannel: cfg.Archive.MaxKeepPerChannel,
+	})
 	if err := generator.Generate(); err != nil {
 		return fmt.Errorf("generate site: %w", err)
 	}
