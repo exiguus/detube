@@ -110,7 +110,8 @@ func (s *Store) ArchivePath() string {
 }
 
 // ConfPath returns the path of the yt-dlp configuration file that the
-// archiver passes to yt-dlp via --config-locations.
+// archiver passes to yt-dlp via --config-locations, together with
+// --ignore-config so no other config files are loaded.
 func (s *Store) ConfPath() string {
 	return filepath.Join(s.root, confFileName)
 }

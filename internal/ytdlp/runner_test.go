@@ -99,6 +99,7 @@ func TestListChannel(t *testing.T) {
 		"--flat-playlist",
 		"--dump-single-json",
 		"--playlist-end 7",
+		"--ignore-config",
 		"--config-locations " + confFile,
 		"--download-archive " + archiveFile,
 		"--write-info-json",
@@ -134,6 +135,7 @@ func TestDownloadArgs(t *testing.T) {
 	args := readArgs(t, workDir)
 	for _, want := range []string{
 		"--playlist-end 10",
+		"--ignore-config",
 		"--output media/channels/%(channel_id)s/%(id)s.%(ext)s",
 		"--no-write-playlist-metafiles",
 		"--match-filter duration > 600 & !is_live",

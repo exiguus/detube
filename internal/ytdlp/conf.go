@@ -5,13 +5,16 @@ package ytdlp
 // the sensible defaults of rebane2001/sensible-yt-dlp-archive-scripts and
 // adapted for small files with good browser quality. The user edits this
 // file to change download behavior; the archiver passes it via
-// --config-locations. Options the archiver needs itself (output template,
-// download archive, --write-info-json, --write-thumbnail, the minimum
-// duration match filter, --playlist-end) are passed on the command line and
-// override this file.
+// --config-locations together with --ignore-config, so no other (user or
+// system) yt-dlp config files are loaded. Options the archiver needs
+// itself (output template, download archive, --write-info-json,
+// --write-thumbnail, the minimum duration match filter, --playlist-end)
+// are passed on the command line and override this file.
 const DefaultConf = `# yt-dlp configuration for detube.
 #
-# This file is passed to yt-dlp via --config-locations on every archive run.
+# This file is passed to yt-dlp via --config-locations on every archive run,
+# together with --ignore-config: no other yt-dlp config files (user or
+# system) are loaded, so nothing overrides these settings silently.
 # Edit it to change download behavior; lines starting with # are comments.
 # The archiver itself always enforces: --write-info-json, --write-thumbnail,
 # --download-archive <data>/archive.txt, the output templates, the minimum
@@ -34,6 +37,10 @@ const DefaultConf = `# yt-dlp configuration for detube.
 --cache-dir .cache
 
 # --- Gentleness toward YouTube ---
+# Cap the download bandwidth: 15 MiB/s is about 120 Mbit/s, like a cheap
+# DSL line — downloads stay gentle on your connection and leave room for
+# other traffic. Raise it (e.g. 50M) or comment it out for faster links.
+--limit-rate 15M
 # Sleep between requests and before each download; retry failed requests
 # with exponential backoff (HTTP errors including 429 are retried by
 # yt-dlp by default; these settings make the backoff explicit and gentle).
@@ -68,9 +75,6 @@ const DefaultConf = `# yt-dlp configuration for detube.
 # Faststart: move the moov atom to the front of merged files so browsers
 # can start playback before the file is fully downloaded.
 --postprocessor-args "Merger+ffmpeg_o:-movflags +faststart"
-
-# Optional: cap the download bandwidth (e.g. 5M = 5 MByte/s).
-#--limit-rate 5M
 
 # Not using ipv6 can sometimes prevent 429 bans.
 #--force-ipv4

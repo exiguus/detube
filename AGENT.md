@@ -56,8 +56,10 @@ All core packages are implemented, tested and lint-clean:
   like `/shorts` is kept); everything else (watch, youtu.be, playlists,
   shorts, other sites) is "other". Missing schemes default to https.
 - **`internal/ytdlp`**: yt-dlp runner (exec with context, working directory
-  = data dir, structural args on the command line: `--config-locations`,
-  `--download-archive`, `--write-info-json`, `--write-thumbnail`, output
+  = data dir, structural args on the command line: `--ignore-config` and
+  `--config-locations` (only the archive's own conf file is loaded; user
+  and system yt-dlp configs cannot override it), `--download-archive`,
+  `--write-info-json`, `--write-thumbnail`, output
   templates, `--playlist-end`, and the `--match-filter` for downloads — no
   livestreams, minimum duration from `DETUBE_MIN_DURATION_SECONDS`; the
   filter is deliberately NOT applied to flat listings, whose entries carry
@@ -271,12 +273,14 @@ Enforced by `.golangci.yml` (very strict — run `make lint` before finishing):
   node. Verified live on 2026-12-31: without runtime+solver, channel
   downloads fail with 403; with them, downloads succeed.
 - Download behavior lives in the user-editable `<data>/yt-dlp.conf`
-  (written on first run from `ytdlp.DefaultConf`): `--sleep-requests 1.5`
+  (written on first run from `ytdlp.DefaultConf`): `--limit-rate 15M`
+  (~120 Mbit/s, cheap-DSL class bandwidth cap), `--sleep-requests 1.5`
   between requests, `--sleep-interval 5`/`--max-sleep-interval 20` before
   each download, `--retries 10` with `--retry-sleep exp=2:20` (exponential
   backoff; HTTP errors including 429 are retried by yt-dlp by default),
   `--ignore-errors` (one broken video never aborts a channel). Do not
-  remove these defaults without discussing it first.
+  remove these defaults without discussing it first. `TestDefaultConf`
+  locks them.
 - The minimum duration and livestream filter is **structural** (passed on
   the command line by the runner, from `DETUBE_MIN_DURATION_SECONDS`,
   default 600): `--match-filter "duration > 600 & !is_live"` on downloads

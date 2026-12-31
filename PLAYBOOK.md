@@ -13,6 +13,28 @@ tracking, no recommendations, no account. The owner decides what gets
 archived by editing one file; detube downloads it with yt-dlp and serves it
 from their own server.
 
+## 2026-12-31 — Bandwidth limit default (task round, 1/6)
+
+`--limit-rate 15M` (~120 Mbit/s, cheap-DSL class) is now an active default
+in `DefaultConf` — downloads stay gentle on the connection and leave room
+for other traffic. It lives in the conf (not the runner) per the
+"download behavior is user-editable" convention; raise or comment it out
+for faster links. `TestDefaultConf` locks this and all other conf defaults.
+Existing `data/yt-dlp.conf` files keep their content — delete the file to
+regenerate it with new defaults.
+
+The runner also passes `--ignore-config` before `--config-locations`: probes
+showed yt-dlp loads user (`~/.config/yt-dlp/config`), system
+(`/etc/yt-dlp.conf`) and cwd config files *in addition* to the files given
+via `--config-locations` — this machine has an `/etc/yt-dlp.conf` (all
+comments today), and any active line there or in a user config could
+silently override the archive's settings or break runs. Verified end to end
+with a poisoned `$HOME/.config/yt-dlp/config` (unknown option + foreign
+`--limit-rate 99M`): the old invocation failed with "no such option"
+(`failed_urls=1`), while the new one ignores the foreign config, still
+applies `<data>/yt-dlp.conf` (15M cap measured at 14.7–14.97 MiB/s) and
+archives successfully (`videos_new=1`, `failed_urls=0`).
+
 ## 2026-12-31 — Gentleness, quality, retention, size cap, Telegram
 
 Second feature round, driven by daily use:

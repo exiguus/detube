@@ -70,11 +70,16 @@ func (r *Runner) Check() error {
 
 // baseArgs returns the arguments every invocation shares. These override the
 // user configuration file on purpose: the archiver depends on them.
+// --ignore-config makes yt-dlp load ONLY the archive's own configuration
+// file: without it, user (~/.config/yt-dlp/config) and system
+// (/etc/yt-dlp.conf) configs are loaded as well and could silently override
+// the archive's settings (bandwidth limit, gentleness, format).
 // --no-write-playlist-metafiles keeps playlist-level info.json/thumbnail
 // files out of the media directories (the scanner would otherwise mistake
 // them for videos); per-video metadata is still written.
 func (r *Runner) baseArgs() []string {
 	return []string{
+		"--ignore-config",
 		"--config-locations", r.confFile,
 		"--download-archive", r.archiveFile,
 		"--write-info-json",

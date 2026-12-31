@@ -46,8 +46,10 @@ video/playlist URLs →      videos + metadata markdown →      pages + thumbs 
   play the files.
 - **Gentle downloads**: everything is strictly sequential, with pauses
   between URL entries (`DETUBE_CHANNEL_DELAY_SECONDS`), a per-run channel
-  cap (`DETUBE_MAX_CHANNELS_PER_RUN`), sleeps between requests and
-  exponential backoff on errors (including HTTP 429) in `yt-dlp.conf`.
+  cap (`DETUBE_MAX_CHANNELS_PER_RUN`), sleeps between requests,
+  exponential backoff on errors (including HTTP 429) and a **bandwidth
+  cap of ~120 Mbit/s** (`--limit-rate 15M` in `yt-dlp.conf`, cheap-DSL
+  class — raise or comment it out for faster links).
 - **Telegram**: `detube notify` sends a daily digest of the newest
   not-yet-notified videos (`DETUBE_TELEGRAM_NEWEST`, default 3) — per video
   the title, channel and duration plus the URL of its static page on a
@@ -162,8 +164,10 @@ Download behavior (format, subtitles, rate limits, cookies) is configured in
 `<data>/yt-dlp.conf`, which detube writes on first run (modeled after the
 sensible defaults of
 [rebane2001/sensible-yt-dlp-archive-scripts](https://github.com/rebane2001/sensible-yt-dlp-archive-scripts))
-and passes to yt-dlp via `--config-locations`. Edit it to change anything;
-the archiver itself always enforces `--write-info-json`,
+and passes it to yt-dlp via `--config-locations` together with
+`--ignore-config`, so no other yt-dlp config files (user or system) are
+loaded. Edit it to change anything; the archiver itself always enforces
+`--write-info-json`,
 `--write-thumbnail`, the download archive file and the output templates.
 
 ## Data layout
