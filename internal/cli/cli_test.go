@@ -1,0 +1,178 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/exiguus/detube/internal/cli"
+)
+
+// fakeScript is a minimal fake yt-dlp: listing mode emits one channel,
+// download mode creates one video with metadata.
+const fakeScript = `#!/bin/sh
+archive=""
+output=""
+dump=0
+for last; do :; done
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --download-archive) archive="$2"; shift 2;;
+    --output) output="$2"; shift 2;;
+    --dump-single-json) dump=1; shift;;
+    --config-locations|--playlist-end|--match-filter) shift 2;;
+    *) shift;;
+  esac
+done
+if [ "$dump" = "1" ]; then
+  echo '{"id": "UCfake", "channel": "Fake Channel", "channel_id": "UCfake", "channel_url": "https://www.youtube.com/channel/UCfake", "uploader": "Fake Channel", "webpage_url": "https://www.youtube.com/@fake/videos", "_type": "playlist", "entries": [{"id": "vid1", "title": "Video 1", "url": "https://www.youtube.com/watch?v=vid1", "duration": 61}]}'
+  exit 0
+fi
+case "$output" in
+  *channel_id*) dir="media/channels/UCfake";;
+  *) dir="media/other";;
+esac
+mkdir -p "$dir"
+echo "fake" > "$dir/vid1.mp4"
+echo '{"id": "vid1", "title": "Video 1", "channel": "Fake Channel", "channel_id": "UCfake", "upload_date": "20261220", "duration": 61, "webpage_url": "https://www.youtube.com/watch?v=vid1", "ext": "mp4", "description": "desc", "_type": "video"}' > "$dir/vid1.info.json"
+echo "youtube vid1" >> "$archive"
+exit 0
+`
+
+// writeSynced writes content to path (mode 0o755), syncing and closing the
+// file before returning: some filesystems otherwise return ETXTBSY ("text
+// file busy") when a just-written script is exec'ed immediately.
+func writeSynced(path, content string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, werr := file.WriteString(content); werr != nil {
+		_ = file.Close()
+		return werr
+	}
+	if serr := file.Sync(); serr != nil {
+		_ = file.Close()
+		return serr
+	}
+	return file.Close()
+}
+
+// setupEnv points the CLI at a temp data directory with the given URLs file
+// content and a fake yt-dlp binary. All optional features that could slow
+// tests down, send real messages or load the developer's real .env are
+// disabled explicitly.
+func setupEnv(t *testing.T, urlsContent string) string {
+	t.Helper()
+	dataDir := t.TempDir()
+	binDir := t.TempDir()
+	bin := filepath.Join(binDir, "yt-dlp")
+	if err := writeSynced(bin, fakeScript); err != nil {
+		t.Fatalf("write fake binary: %v", err)
+	}
+	t.Setenv("DETUBE_DATA_DIR", dataDir)
+	t.Setenv("DETUBE_YTDLP", bin)
+	// Never load the real .env (it holds live Telegram credentials).
+	t.Setenv("ENV_FILE", filepath.Join(dataDir, "no-such.env"))
+	t.Setenv("WEB_BASE_URL", "http://localhost:8080")
+	// No real pauses between URL entries, no pruning, no size cap, no
+	// Telegram credentials in tests unless a test sets them explicitly.
+	t.Setenv("DETUBE_CHANNEL_DELAY_SECONDS", "0")
+	t.Setenv("DETUBE_MAX_KEEP_PER_CHANNEL", "0")
+	t.Setenv("DETUBE_MAX_CHANNELS_PER_RUN", "0")
+	t.Setenv("DETUBE_MAX_TOTAL_SIZE_GB", "0")
+	t.Setenv("DETUBE_MIN_DURATION_SECONDS", "600")
+	t.Setenv("TELEGRAM_TOKEN", "")
+	t.Setenv("TELEGRAM_CHAT_ID", "")
+	t.Setenv("DETUBE_TELEGRAM_NEWEST", "")
+	if urlsContent != "" {
+		if err := os.WriteFile(filepath.Join(dataDir, "urls.txt"), []byte(urlsContent), 0o644); err != nil {
+			t.Fatalf("write urls: %v", err)
+		}
+	}
+	return dataDir
+}
+
+func TestHelp(t *testing.T) {
+	setupEnv(t, "")
+	if code := cli.Main([]string{"help"}); code != 0 {
+		t.Errorf("help exit code = %d, want 0", code)
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	setupEnv(t, "")
+	if code := cli.Main([]string{"bogus"}); code != 2 {
+		t.Errorf("unknown command exit code = %d, want 2", code)
+	}
+}
+
+func TestArchiveAndSitegen(t *testing.T) {
+	dataDir := setupEnv(t, "https://www.youtube.com/@fake\n")
+	if code := cli.Main([]string{"archive"}); code != 0 {
+		t.Fatalf("archive exit code = %d, want 0", code)
+	}
+	if code := cli.Main([]string{"sitegen"}); code != 0 {
+		t.Fatalf("sitegen exit code = %d, want 0", code)
+	}
+	// The site and the run status were written.
+	if _, err := os.Stat(filepath.Join(dataDir, "site", "index.html")); err != nil {
+		t.Errorf("site index missing: %v", err)
+	}
+	status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
+	if err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	if !strings.Contains(string(status), "ok: true") {
+		t.Errorf("status not ok: %s", status)
+	}
+}
+
+func TestRunPipeline(t *testing.T) {
+	dataDir := setupEnv(t, "https://www.youtube.com/@fake\n")
+	if code := cli.Main([]string{"run"}); code != 0 {
+		t.Fatalf("run exit code = %d, want 0", code)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "site", "channels", "UCfake.html")); err != nil {
+		t.Errorf("channel page missing: %v", err)
+	}
+}
+
+func TestArchiveMissingURLFile(t *testing.T) {
+	dataDir := setupEnv(t, "")
+	if code := cli.Main([]string{"archive"}); code != 1 {
+		t.Errorf("archive exit code = %d, want 1", code)
+	}
+	status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
+	if err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	if !strings.Contains(string(status), "ok: false") {
+		t.Errorf("status should record the failure: %s", status)
+	}
+}
+
+func TestNotifyRequiresCredentials(t *testing.T) {
+	dataDir := setupEnv(t, "")
+	if code := cli.Main([]string{"notify"}); code != 1 {
+		t.Errorf("notify exit code = %d, want 1 without telegram credentials", code)
+	}
+	status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
+	if err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	if !strings.Contains(string(status), "TELEGRAM_TOKEN") {
+		t.Errorf("status should record the missing credentials: %s", status)
+	}
+}
+
+func TestArchiveSizeCapAboveWithoutTelegram(t *testing.T) {
+	// A tiny size cap puts the (fake) archive above the limit; without
+	// Telegram credentials the run only logs the warning and still succeeds.
+	setupEnv(t, "https://www.youtube.com/@fake\n")
+	t.Setenv("DETUBE_MAX_TOTAL_SIZE_GB", "0.000000001")
+	if code := cli.Main([]string{"archive"}); code != 0 {
+		t.Errorf("archive exit code = %d, want 0 (size warning must not fail the run)", code)
+	}
+}

@@ -1,0 +1,182 @@
+# PLAYBOOK.md — detube mission and decision log
+
+Running log of the mission and the decisions behind detube. Newest entries
+first. The working agreement lives in [AGENT.md](AGENT.md), user docs in
+[README.md](README.md).
+
+## Mission
+
+detube is a **personal YouTube archiver with a privacy goal**: archive the
+channels and videos their owner cares about, and watch them locally on a
+generated static website — without opening youtube.com again. No ads, no
+tracking, no recommendations, no account. The owner decides what gets
+archived by editing one file; detube downloads it with yt-dlp and serves it
+from their own server.
+
+## 2026-12-31 — Gentleness, quality, retention, size cap, Telegram
+
+Second feature round, driven by daily use:
+
+- **Gentle by construction**: downloads stay strictly sequential; a
+  configurable pause sits between URL entries (`DETUBE_CHANNEL_DELAY_SECONDS`,
+  default 10) and a per-run channel cap defers further channels
+  (`DETUBE_MAX_CHANNELS_PER_RUN`, default 10). The conf gains explicit
+  sleeps before each download and exponential retry backoff
+  (`--retry-sleep exp=2:20`); HTTP 429 is retried by yt-dlp by default.
+- **Minimum duration is structural**: `--match-filter "duration > N &
+  !is_live"` (default N=600) is passed on the command line for downloads
+  only, not in the conf — multiple `--match-filter` flags OR together,
+  which would silently weaken the filter, and flat listings carry no
+  reliable duration.
+- **Size/quality format**: h264+aac in mp4, video capped at 1080p, audio at
+  160 kbit/s, faststart on merged files (`Merger+ffmpeg_o:-movflags
+  +faststart`) so browsers start playback immediately. No re-encoding with
+  ffmpeg: selecting the right source format avoids generation loss and CPU
+  time; the conf documents how to lower the cap (720p ≈ half the size).
+- **Retention is opt-in**: `DETUBE_MAX_KEEP_PER_CHANNEL` (default 0 = off)
+  deletes the oldest videos beyond the limit after each run — media files
+  and metadata, while the IDs **stay** in `archive.txt` so they are never
+  re-downloaded and the self-heal cannot re-queue them (metadata gone).
+  This supersedes the earlier "never deletes" default; the top-N window
+  semantics are unchanged.
+- **Size cap with warning**: `DETUBE_MAX_TOTAL_SIZE_GB` (default 100 GiB)
+  is checked after every archive/run; above it, a warning is logged and
+  sent via Telegram at most once per 24 h. Send failures never fail the
+  run (observability must not break the work).
+- **Telegram digest**: `detube notify` sends the newest not-yet-notified
+  videos (default 3) with links to the local pages; sent IDs are remembered
+  in `notify-state.md` (cap 500), so quiet days send nothing. Credentials
+  reuse the existing `TELEGRAM_TOKEN`/`TELEGRAM_CHAT_ID` keys. Daily cron
+  job: `scripts/daily-notify.sh`.
+- **JS runtime requirement discovered live**: yt-dlp 2026.12.12 needs a
+  JavaScript runtime plus the EJS challenge solver for YouTube — without
+  them, downloads fail with HTTP 403 (found during the first live e2e).
+  The default conf now enables node (`--js-runtimes node`, skipped silently
+  when absent) and fetches the solver (`--remote-components ejs:github`,
+  cached in `<data>/.cache`); the Docker image ships pinned deno v2.9.10.
+- **Playlist metafiles are not videos** (live e2e catch): yt-dlp writes
+  channel-level info.json/thumbnail files into the media dir, which the
+  scanner mistook for videos. Fixed with `--no-write-playlist-metafiles`
+  on every invocation plus a defensive `_type != video` skip in the
+  scanner; the fake yt-dlp in tests now mimics the real behavior so the
+  regression is covered.
+- **Digest format after owner feedback**: each video gets title + channel +
+  duration and the **bare URL of its static page on a second line** (clients
+  auto-link bare URLs; hyperlinked titles were invisible in plain-text
+  copies and pointed at localhost, which is unreachable from phones).
+  `WEB_BASE_URL` is set to the owner's domain. Size warnings render human
+  units (B/KiB/MiB/GiB) instead of scientific notation ("1e-07 GiB").
+
+## 2026-12-31 — Project bootstrap: replace the imported boilerplate
+
+The repository started as a copy of a **complete Go application boilerplate**
+(CLI dispatch, dotenv config, markdown+frontmatter storage, static site
+generator, HTTP server, Docker/compose, host cron scripts, strict lint/CI)
+from a different project. Decision: **replace the foreign domain logic
+entirely** and rebuild the repo as detube, reusing the infrastructure
+patterns (config/dotenv, CLI dispatch, storage core with atomic writes and
+corrupt quarantine, static serving, rate limiting, sitegen patterns,
+Dockerfile/compose shape, cron script shape, lint/CI setup). The untouched
+boilerplate is preserved in git history (commit `3477f5e`).
+
+Removed: the foreign project's domain packages (crawling, matching,
+profiles, maps, notifications, text processing + dictionaries), its command
+line tools, vendored JavaScript, docs and env keys. Kept as-is: ratelimit,
+dotenv loader, trusted-proxies parsing, client-IP extraction.
+
+## 2026-12-31 — Name: detube
+
+Candidate names were collected against the mission ("your own private video
+shelf — never open youtube.com again"): offtube, trove, attic, cocoon,
+videotheca, detube, matinee, rewind. **detube** won: the detox pun says
+what the owner gains, it is short, and it works cleanly as module
+(`github.com/exiguus/detube`), binary (`detube`) and env prefix
+(`DETUBE_*`). Former name: `yt-dl-arch` (described the mechanism, not the
+mission).
+
+## 2026-12-31 — URL submission is file-based only
+
+Decision: **one URL file** (`<data>/urls.txt`) feeds both sections; there is
+**no HTTP write endpoint** and no CLI `add` command. Channel URLs and
+single video/playlist URLs live in the same file, classified by URL shape
+(youtube.com `@handle`/`/channel/`/`/c/`/`/user/` → channel; everything
+else → other). Rationale: the file is the interface, editable on the host,
+versionable, and trivially scriptable; a write API would add auth and
+attack surface to a private tool. Miniflux integration (roadmap) will feed
+channel URLs into the same mechanism.
+
+## 2026-12-31 — "Max last videos" means a top-N window, not retention
+
+`DETUBE_MAX_VIDEOS` (default 10, hard cap 100) bounds the **newest videos
+considered per channel and archive run** (yt-dlp `--playlist-end N` on the
+channel's `/videos` tab, which lists newest first). The archive **grows over
+time**; detube never deletes videos. Rationale: matches the reference
+script behavior (rebane2001/sensible-yt-dlp-archive-scripts keeps a
+download archive and grows), matches "a channel page with all videos", and
+avoids destructive pruning. Retention pruning (keep only the newest N) is a
+possible future option, not the default.
+
+## 2026-12-31 — yt-dlp invocation and configuration split
+
+Structural arguments are passed on the command line and override the config
+file: `--config-locations <data>/yt-dlp.conf`, `--download-archive
+<data>/archive.txt`, `--write-info-json`, `--write-thumbnail`, the output
+templates (`media/channels/%(channel_id)s/%(id)s.%(ext)s`,
+`media/other/%(id)s.%(ext)s`) and `--playlist-end`. Everything else
+(format, subtitles, sleep, match filters, cookies) lives in the
+user-editable `<data>/yt-dlp.conf`, written on first run from
+`ytdlp.DefaultConf` — modeled after the reference repo's yt-dlp.conf
+(sleep-requests 1.5, ignore-errors, write-subs, `!is_live`, mp4-preferring
+format + merge-output-format mp4). Rationale: the reference workflow ("open
+the conf, read it, change what you wish") is preserved, while the arguments
+the archiver depends on cannot be accidentally disabled.
+
+Field names for the JSON parsers were verified against real yt-dlp
+2026.12.12 output with two metadata-only probes (flat-playlist listing of a
+channel `/videos` tab, single-video `--skip-download --dump-single-json`);
+no videos were downloaded. Notable findings: a bare channel URL lists the
+channel's **tabs**, not videos — channel URLs must be normalized to the
+`/videos` tab; the default format selection yields **webm**, so the
+mp4-preferring format in the default conf is required for browser
+playback; thumbnails are now served as **webp**.
+
+## 2026-12-31 — Archive semantics
+
+- **First archive wins**: a video has exactly one section (channel or
+  other); section and download timestamp are preserved on metadata upserts.
+  Posting an already archived video URL is a no-op (download archive hit).
+- **Channel pages/counts only include channel-section videos**; the other
+  section never leaks into channel pages.
+- **Self-heal**: metadata videos with missing media files are re-queued by
+  removing their IDs from `archive.txt` before the run.
+- **Error philosophy**: per-URL failures are logged and counted, the run
+  continues; only systemic failures abort. `status.md` records every
+  command outcome.
+- **Removing a URL stops updates but keeps the archive.**
+
+## 2026-12-31 — Site and serving
+
+- Landing page: all channels + the 5 newest videos (by upload date).
+- Channel page: newest video with inline `<video>` preview, all other
+  channel-section videos listed and linked.
+- Video page: player + metadata + description (goldmark safe mode).
+- Other page: last downloaded video (by download timestamp) as preview +
+  all previously downloaded videos listed.
+- Videos are **not copied into the site**: the Go server serves `/media/`
+  from the data directory (Range requests for seeking; explicit
+  Content-Type table because slim images may lack `/etc/mime.types`).
+  Thumbnails are converted to WebP (max 640px) into `site/thumbs/`;
+  sources are never modified.
+- All links are site-absolute; the site is served from the server root.
+  Every page carries `noindex, nofollow, noarchive`; `robots.txt` forbids
+  all crawlers — the archive is private.
+- Server deliberately has **no WriteTimeout** (video streaming must not be
+  cut off).
+
+## Roadmap (not built yet)
+
+- **Miniflux integration**: new items in a Miniflux feed trigger an archive
+  update for the channel; Miniflux YouTube subscriptions feed the channel
+  URL list.
+- Channel avatars on channel pages (yt-dlp channel listings include avatar
+  thumbnails).

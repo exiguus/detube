@@ -1,0 +1,53 @@
+# Docker Compose reads the gitignored .env file automatically:
+# - env_file injects all values into the container at runtime,
+# - ${PORT} below is interpolated from the same .env file (fallback: 8080).
+# Explicit project name prevents collisions with other projects that
+# also use a directory named "source".
+name: detube
+
+services:
+  detube:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: detube:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Inside the container the data directory is always the /data mount,
+      # regardless of DETUBE_DATA_DIR in the host .env (which points to
+      # ./data for local, non-docker runs).
+      - DETUBE_DATA_DIR=/data
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    volumes:
+      # Host-mounted storage: urls.txt, metadata, media files and the
+      # generated site live in ./data on the host.
+      # Create it first with: make data-dir (owned by UID 1000).
+      - ./data:/data
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          # yt-dlp + ffmpeg need real headroom for merging streams.
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          cpus: "0.1"
+          memory: 128M
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'curl -f "http://localhost:${PORT:-8080}/healthz" || exit 1',
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:exec,mode=1777
+      - /run

@@ -1,0 +1,118 @@
+name: Reusable build and test
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        description: "Whether to push built images to the registry"
+        required: false
+        default: false
+        type: boolean
+      image_tags:
+        description: "Newline-separated list of image tags to apply when publishing"
+        required: false
+        type: string
+      test_image:
+        description: "Local image tag used for the e2e checks and trivy scan when not publishing"
+        required: false
+        default: "detube:ci"
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  lint-test:
+    name: Lint & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          # Pinned to the version used for local development (make lint).
+          version: v2.12.2
+          args: ./...
+
+      - name: Install gitleaks
+        # Pinned to the version used for local development (make secrets-scan).
+        run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+
+      - name: Run gitleaks secret scan
+        run: |
+          "$(go env GOPATH)"/bin/gitleaks detect --source . --redact --verbose
+
+      - name: Run tests
+        run: go test -race ./...
+
+  build-and-scan:
+    name: Build image and (optionally) publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [lint-test]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        if: ${{ inputs.publish }}
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build (and optionally push) image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          push: ${{ inputs.publish }}
+          # Publishing uses the caller-provided tag list; local builds get
+          # the single fixed test tag so later steps can reference it.
+          tags: ${{ inputs.publish && inputs.image_tags || inputs.test_image }}
+          load: ${{ !inputs.publish }}
+
+      - name: Quick e2e checks (run container when not publishing)
+        if: ${{ !inputs.publish }}
+        run: |
+          set -euo pipefail
+          CONTAINER=$(docker run -d --rm -p 8080:8080 "${{ inputs.test_image }}")
+          trap 'docker stop "$CONTAINER" >/dev/null 2>&1 || true' EXIT
+          echo "Waiting for the server to come up..."
+          curl -sf --retry 30 --retry-delay 1 --retry-connrefused http://localhost:8080/healthz >/dev/null
+          RESPONSE=$(curl -sf http://localhost:8080/healthz)
+          echo "healthz response: $RESPONSE"
+          echo "$RESPONSE" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'
+          STATUS=$(curl -sf http://localhost:8080/api/v1/status)
+          echo "status response: $STATUS"
+          echo "$STATUS" | grep -Eq '"service"[[:space:]]*:[[:space:]]*"detube"'
+
+      - name: Run Trivy vulnerability scan (informational)
+        if: ${{ !inputs.publish }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          scan-ref: ${{ inputs.test_image }}
+          format: table
+          version: "v0.77.0"
+          # Informational only: report findings without failing the build.
+          exit-code: "0"

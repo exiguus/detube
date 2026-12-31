@@ -1,0 +1,7 @@
+/detube
+bin/
+data/
+data.backup-*/
+
+# Secrets — never commit these.
+.env
