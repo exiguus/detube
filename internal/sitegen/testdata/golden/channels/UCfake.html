@@ -13,13 +13,14 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header><nav><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
-<main>
+<a class="skip-link" href="#content">Skip to content</a>
+<header><nav aria-label="Primary"><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
+<main id="content" tabindex="-1">
 
 <div class="channel-header">
 <img class="channel-avatar channel-avatar-large" src="/avatars/UCfake.webp" alt="" width="128" height="128">
 <div><h1>Fake Channel</h1>
-<p class="muted">2 videos · last archived 2026-12-31 · <a href="https://www.youtube.com/channel/UCfake" rel="noopener">original channel</a></p></div>
+<p class="muted">2 videos · last archived 2026-12-31 · <a href="https://www.youtube.com/channel/UCfake" rel="noopener" aria-label="Original channel: Fake Channel">original channel</a></p></div>
 </div>
 <h2>About</h2>
 <div class="description"><p>About the fake channel.
@@ -27,7 +28,7 @@
 </div>
 <h2>Latest video</h2>
 <figure class="player">
-<video controls preload="metadata" poster="/thumbs/vid1.webp">
+<video controls preload="metadata" aria-label="First Video" poster="/thumbs/vid1.webp">
 <source src="/media/channels/UCfake/vid1.mp4">
 </video>
 <figcaption><a href="/videos/vid1.html">First Video</a> <span class="muted">2026-12-20 · 1:01</span></figcaption>

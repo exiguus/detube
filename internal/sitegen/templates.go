@@ -95,8 +95,9 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header><nav><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
-<main>
+<a class="skip-link" href="#content">Skip to content</a>
+<header><nav aria-label="Primary"><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
+<main id="content" tabindex="-1">
 {{ end }}
 {{ define "foot" }}</main>
 <footer>Generated {{ .Generated }} · {{ .Generator }}</footer>
@@ -104,7 +105,7 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 </html>
 {{ end }}
 {{ define "player" }}<figure class="player">
-{{ if .MediaURL }}<video controls preload="metadata"{{ if .Thumb }} poster="{{ .Thumb }}"{{ end }}>
+{{ if .MediaURL }}<video controls preload="metadata" aria-label="{{ .Title }}"{{ if .Thumb }} poster="{{ .Thumb }}"{{ end }}>
 <source src="{{ .MediaURL }}">
 </video>{{ else }}<p class="muted">Media file missing.</p>{{ end }}
 <figcaption><a href="{{ .File }}">{{ .Title }}</a>{{ if .When }} <span class="muted">{{ .When }} · {{ .Duration }}</span>{{ end }}</figcaption>
@@ -120,7 +121,7 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 <h2>Newest videos</h2>
 {{ if .Newest }}<div class="grid">
 {{ range .Newest }}<figure class="card">
-{{ if .Thumb }}<a href="{{ .File }}"><img src="{{ .Thumb }}" alt="" loading="lazy"></a>{{ end }}
+{{ if .Thumb }}<a href="{{ .File }}"><img src="{{ .Thumb }}" alt="{{ .Title }}" loading="lazy"></a>{{ end }}
 <figcaption><a href="{{ .File }}">{{ .Title }}</a><br><span class="muted">{{ .Channel }} · {{ .UploadDate }} · {{ .Duration }}</span></figcaption>
 </figure>
 {{ end }}</div>{{ else }}<p class="muted">No videos archived yet.</p>{{ end }}
@@ -129,7 +130,7 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 {{ range .Channels }}<li>
 {{ if .Avatar }}<img class="channel-avatar" src="{{ .Avatar }}" alt="" width="48" height="48" loading="lazy">{{ end }}
 <span class="channel-summary"><a href="{{ .File }}">{{ .Name }}</a><br><span class="muted">{{ .VideoCount }} {{ plural .VideoCount "video" }} · {{ .MediaSize }}{{ if .LastArchivedAt }} · archived {{ .LastArchivedAt }}{{ end }}</span></span>
-{{ if .WebpageURL }}<a class="ext" href="{{ .WebpageURL }}" rel="noopener">original</a>{{ end }}</li>
+{{ if .WebpageURL }}<a class="ext" href="{{ .WebpageURL }}" rel="noopener" aria-label="Original channel: {{ .Name }}">original</a>{{ end }}</li>
 {{ end }}</ul>{{ else }}<p>No channels yet. Add channel URLs to <code>urls.txt</code> and run <code>detube run</code>.</p>{{ end }}
 <h2>Other videos{{ if .OtherCount }} ({{ .OtherCount }}){{ end }}</h2>
 <p class="muted">Single videos and playlists from <code>urls.txt</code>.</p>
@@ -143,7 +144,7 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 <div class="channel-header">
 {{ if .Channel.Avatar }}<img class="channel-avatar channel-avatar-large" src="{{ .Channel.Avatar }}" alt="" width="128" height="128">{{ end }}
 <div><h1>{{ .Channel.Name }}</h1>
-<p class="muted">{{ .Channel.VideoCount }} {{ plural .Channel.VideoCount "video" }}{{ if .Channel.LastArchivedAt }} · last archived {{ .Channel.LastArchivedAt }}{{ end }}{{ if .Channel.WebpageURL }} · <a href="{{ .Channel.WebpageURL }}" rel="noopener">original channel</a>{{ end }}</p></div>
+<p class="muted">{{ .Channel.VideoCount }} {{ plural .Channel.VideoCount "video" }}{{ if .Channel.LastArchivedAt }} · last archived {{ .Channel.LastArchivedAt }}{{ end }}{{ if .Channel.WebpageURL }} · <a href="{{ .Channel.WebpageURL }}" rel="noopener" aria-label="Original channel: {{ .Channel.Name }}">original channel</a>{{ end }}</p></div>
 </div>
 {{ if .Description }}<h2>About</h2>
 <div class="description">{{ .Description }}</div>{{ end }}
@@ -153,18 +154,20 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 {{ template "videolist" .Videos }}{{ else }}<p class="muted">No videos archived yet.</p>{{ end }}
 {{ template "foot" . }}{{ end }}
 {{ define "video" }}{{ template "head" . }}
+{{ if or .Newer .Older }}<nav class="video-nav" aria-label="Channel video navigation">
+{{ if .Newer }}<a class="prev" rel="prev" href="{{ .Newer.File }}" title="{{ .Newer.Title }}"><span class="video-nav-label">Prev:</span><span class="video-nav-title">{{ .Newer.Title }}</span></a>{{ end }}
+{{ if .Older }}<a class="next" rel="next" href="{{ .Older.File }}" title="{{ .Older.Title }}"><span class="video-nav-label">Next:</span><span class="video-nav-title">{{ .Older.Title }}</span></a>{{ end }}
+</nav>{{ end }}
 <h1>{{ .Video.Title }}</h1>
 {{ template "player" .Video }}
-{{ if or .Newer .Older }}<nav class="video-nav" aria-label="Channel video navigation">
-{{ if .Newer }}<a rel="prev" href="{{ .Newer.File }}">Newer: {{ .Newer.Title }}</a>{{ end }}
-{{ if .Older }}<a class="older" rel="next" href="{{ .Older.File }}">Older: {{ .Older.Title }}</a>{{ end }}
-</nav>{{ end }}
 <table class="meta">
-{{ if .Video.Channel }}<tr><th>Channel</th><td>{{ if .Video.ChannelFile }}<a href="{{ .Video.ChannelFile }}">{{ .Video.Channel }}</a>{{ else }}{{ .Video.Channel }}{{ end }}</td></tr>{{ end }}
-{{ if .Video.UploadDate }}<tr><th>Uploaded</th><td>{{ .Video.UploadDate }}</td></tr>{{ end }}
-{{ if .Video.Duration }}<tr><th>Duration</th><td>{{ .Video.Duration }}</td></tr>{{ end }}
-{{ if .Video.DownloadedAt }}<tr><th>Archived</th><td>{{ .Video.DownloadedAt }}</td></tr>{{ end }}
-{{ if .Video.WebpageURL }}<tr><th>Original</th><td><a href="{{ .Video.WebpageURL }}" rel="noopener">{{ .Video.WebpageURL }}</a></td></tr>{{ end }}
+<tbody>
+{{ if .Video.Channel }}<tr><th scope="row">Channel</th><td>{{ if .Video.ChannelFile }}<a href="{{ .Video.ChannelFile }}">{{ .Video.Channel }}</a>{{ else }}{{ .Video.Channel }}{{ end }}</td></tr>{{ end }}
+{{ if .Video.UploadDate }}<tr><th scope="row">Uploaded</th><td>{{ .Video.UploadDate }}</td></tr>{{ end }}
+{{ if .Video.Duration }}<tr><th scope="row">Duration</th><td>{{ .Video.Duration }}</td></tr>{{ end }}
+{{ if .Video.DownloadedAt }}<tr><th scope="row">Archived</th><td>{{ .Video.DownloadedAt }}</td></tr>{{ end }}
+{{ if .Video.WebpageURL }}<tr><th scope="row">Original</th><td><a href="{{ .Video.WebpageURL }}" rel="noopener">{{ .Video.WebpageURL }}</a></td></tr>{{ end }}
+</tbody>
 </table>
 {{ if .Description }}<h2>Description</h2>
 <div class="description">{{ .Description }}</div>{{ end }}
@@ -219,78 +222,306 @@ const styleCSS = `:root {
   --card: #1d2126;
   --border: #2c3138;
 }
-* { box-sizing: border-box; }
+
+* {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font:
+    16px/1.5 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
 }
-main { max-width: 64rem; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
-header { border-bottom: 1px solid var(--border); }
+
+main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1rem 1.25rem 3rem;
+}
+
+header {
+  border-bottom: 1px solid var(--border);
+}
+
 header nav {
-  max-width: 64rem; margin: 0 auto; padding: 0.75rem 1.25rem;
-  display: flex; gap: 1.25rem; align-items: baseline;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0.75rem 1.25rem;
+  display: flex;
+  gap: 1.25rem;
+  align-items: baseline;
 }
-header nav a { color: var(--fg); text-decoration: none; }
-header nav a:hover { color: var(--accent); }
-header nav .brand { font-weight: 700; font-size: 1.15rem; }
-a { color: var(--accent); }
-h1 { font-size: 1.6rem; margin: 1.5rem 0 0.5rem; }
+
+a {
+  color: var(--accent);
+}
+
+header nav a {
+  color: var(--fg);
+  text-decoration: none;
+}
+
+header nav a:hover {
+  color: var(--accent);
+}
+
+header nav .brand {
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.skip-link {
+  position: absolute;
+  top: -4rem;
+  left: 1rem;
+  z-index: 1;
+  padding: 0.5rem 0.75rem;
+  background: var(--card);
+  color: var(--accent);
+}
+
+.skip-link:focus {
+  top: 1rem;
+}
+
+h1 {
+  font-size: 1.6rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
 h2 {
-  font-size: 1.2rem; margin: 2rem 0 0.75rem;
-  border-bottom: 1px solid var(--border); padding-bottom: 0.25rem;
+  font-size: 1.2rem;
+  margin: 2rem 0 0.75rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.25rem;
 }
-h3 { font-size: 1rem; margin: 1.5rem 0 0.5rem; }
-.muted { color: var(--muted); font-size: 0.875rem; }
-ul.channels, ul.videos { list-style: none; padding: 0; margin: 0; }
-ul.channels li, ul.videos li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
-ul.channels li { display: flex; align-items: center; gap: 0.75rem; }
-.channel-summary { flex: 1; min-width: 0; }
+
+h3 {
+  font-size: 1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+ul.channels,
+ul.videos {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+ul.channels li,
+ul.videos li {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+ul.channels li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.channel-summary {
+  flex: 1;
+  min-width: 0;
+}
+
 .channel-avatar {
-  width: 3rem; height: 3rem; flex: none; object-fit: cover;
-  border-radius: 50%; background: var(--card); border: 1px solid var(--border);
+  width: 3rem;
+  height: 3rem;
+  flex: none;
+  object-fit: cover;
+  border-radius: 50%;
+  background: var(--card);
+  border: 1px solid var(--border);
 }
-.channel-header { display: flex; align-items: center; gap: 1rem; margin: 1.5rem 0 0.5rem; }
-.channel-header h1 { margin: 0 0 0.25rem; }
-.channel-avatar-large { width: 8rem; height: 8rem; }
-ul.videos li .when { display: inline-block; min-width: 6.5rem; }
+
+.channel-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.channel-header h1 {
+  margin: 0 0 0.25rem;
+}
+
+.channel-avatar-large {
+  width: 8rem;
+  height: 8rem;
+}
+
+ul.videos li .when {
+  display: inline-block;
+  min-width: 6.5rem;
+}
+
 .grid {
-  display: grid; gap: 1rem;
+  display: grid;
+  gap: 1rem;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
 }
+
 .card {
-  margin: 0; background: var(--card);
-  border: 1px solid var(--border); border-radius: 0.5rem; overflow: hidden;
+  margin: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
 }
-.card img { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; }
-.card figcaption { padding: 0.5rem 0.75rem; font-size: 0.9rem; }
-.player { margin: 1rem 0; }
-.player video { width: 100%; max-height: 70vh; background: #000; border-radius: 0.5rem; }
-.player figcaption { margin-top: 0.5rem; }
-.video-nav { display: flex; gap: 1rem; justify-content: space-between; margin: 1rem 0; }
-.video-nav .older { margin-left: auto; text-align: right; }
-table.meta { border-collapse: collapse; margin: 1rem 0; }
-table.meta th {
-  text-align: left; color: var(--muted); font-weight: 500;
-  padding: 0.2rem 1rem 0.2rem 0; vertical-align: top;
+
+.card img {
+  width: 100%;
+  display: block;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
 }
-table.meta td { padding: 0.2rem 0; word-break: break-all; }
-.usage-table { width: 100%; }
-.table-scroll { overflow-x: auto; }
-.stats-table { border-collapse: collapse; width: 100%; }
-.stats-table th, .stats-table td {
-  padding: 0.5rem; border-bottom: 1px solid var(--border);
-  text-align: left; vertical-align: middle;
+
+.card figcaption {
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
 }
-.stats-table th { color: var(--muted); font-weight: 500; }
-.stats-table th:not(:first-child), .stats-table td:not(:first-child) { text-align: right; }
-.stats-avatar { width: 2.5rem; height: 2.5rem; margin-right: 0.5rem; vertical-align: middle; }
-.description { max-width: 45rem; }
-code { background: var(--card); padding: 0.1rem 0.3rem; border-radius: 0.25rem; }
+
+.player {
+  margin: 1rem 0;
+}
+
+.player video {
+  width: 100%;
+  max-height: 70vh;
+  background: #000;
+  border-radius: 0.5rem;
+}
+
+.player figcaption {
+  margin-top: 0.5rem;
+}
+
+.video-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 1rem;
+  justify-content: space-between;
+  margin: 1rem 0;
+}
+
+.video-nav a {
+  display: flex;
+  flex: 1 1 0;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+}
+
+.video-nav .next {
+  margin-left: auto;
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.video-nav-label {
+  flex: none;
+}
+
+.video-nav-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  border-collapse: collapse;
+  margin: 1rem 0;
+}
+
+.meta th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 500;
+  padding: 0.2rem 1rem 0.2rem 0;
+  vertical-align: top;
+}
+
+.meta td {
+  padding: 0.2rem 0;
+  word-break: break-all;
+}
+
+.usage-table {
+  width: 100%;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.stats-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.stats-table th {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.stats-table th:not(:first-child),
+.stats-table td:not(:first-child) {
+  text-align: right;
+}
+
+.stats-avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-right: 0.5rem;
+  vertical-align: middle;
+}
+
+.description {
+  max-width: 45rem;
+}
+
+code {
+  background: var(--card);
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+}
+
 footer {
-  max-width: 64rem; margin: 0 auto; padding: 1rem 1.25rem 2rem;
-  color: var(--muted); font-size: 0.8rem; border-top: 1px solid var(--border);
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1rem 1.25rem 2rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  border-top: 1px solid var(--border);
 }
-.ext::after { content: " ↗"; }
+
+.ext::after {
+  content: " ↗";
+}
 `

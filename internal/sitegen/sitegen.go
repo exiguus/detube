@@ -1,7 +1,7 @@
 // Package sitegen generates the static website from markdown metadata and a
 // pre-rebuild filesystem metrics snapshot: a landing page with 6 newest
 // channel-mixed videos, channels and other videos, one page per channel and per video with
-// newer/older navigation, and a statistics page. Video files are not copied
+// top-of-content Prev/Next navigation, and a statistics page. Video files are not copied
 // into the site; pages link to the /media/ paths the HTTP server serves from
 // the data directory. Thumbnails and avatars are converted to WebP.
 package sitegen
@@ -307,7 +307,7 @@ func (g *Generator) writeChannels(tmpl *template.Template, data *siteData) error
 }
 
 // writeVideos writes one page per video with the player, metadata and
-// newer/older navigation within the same channel.
+// top-of-content Prev/Next navigation within the same channel.
 func (g *Generator) writeVideos(tmpl *template.Template, data *siteData) error {
 	neighbors := channelVideoNeighbors(data.videos)
 	for _, video := range data.videos {

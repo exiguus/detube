@@ -13,8 +13,9 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header><nav><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
-<main>
+<a class="skip-link" href="#content">Skip to content</a>
+<header><nav aria-label="Primary"><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
+<main id="content" tabindex="-1">
 
 <div class="channel-header">
 
@@ -24,7 +25,7 @@
 
 <h2>Latest video</h2>
 <figure class="player">
-<video controls preload="metadata" poster="/thumbs/vid5.webp">
+<video controls preload="metadata" aria-label="Ghost Video" poster="/thumbs/vid5.webp">
 <source src="/media/channels/UCghost/vid5.mp4">
 </video>
 <figcaption><a href="/videos/vid5.html">Ghost Video</a> <span class="muted">2026-12-21 · 0:30</span></figcaption>

@@ -16,24 +16,27 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header><nav><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
-<main>
+<a class="skip-link" href="#content">Skip to content</a>
+<header><nav aria-label="Primary"><a class="brand" href="/">detube</a><a href="/stats/">Stats</a></nav></header>
+<main id="content" tabindex="-1">
+
 
 <h1>Posted Video</h1>
 <figure class="player">
-<video controls preload="metadata" poster="/thumbs/vid3.webp">
+<video controls preload="metadata" aria-label="Posted Video" poster="/thumbs/vid3.webp">
 <source src="/media/other/vid3.mp4">
 </video>
 <figcaption><a href="/videos/vid3.html">Posted Video</a> <span class="muted">2026-12-18 · 2:02</span></figcaption>
 </figure>
 
-
 <table class="meta">
-<tr><th>Channel</th><td><a href="/channels/UCfake.html">Fake Channel</a></td></tr>
-<tr><th>Uploaded</th><td>2026-12-18</td></tr>
-<tr><th>Duration</th><td>2:02</td></tr>
-<tr><th>Archived</th><td>2026-12-31</td></tr>
-<tr><th>Original</th><td><a href="https://www.youtube.com/watch?v=vid3" rel="noopener">https://www.youtube.com/watch?v=vid3</a></td></tr>
+<tbody>
+<tr><th scope="row">Channel</th><td><a href="/channels/UCfake.html">Fake Channel</a></td></tr>
+<tr><th scope="row">Uploaded</th><td>2026-12-18</td></tr>
+<tr><th scope="row">Duration</th><td>2:02</td></tr>
+<tr><th scope="row">Archived</th><td>2026-12-31</td></tr>
+<tr><th scope="row">Original</th><td><a href="https://www.youtube.com/watch?v=vid3" rel="noopener">https://www.youtube.com/watch?v=vid3</a></td></tr>
+</tbody>
 </table>
 <h2>Description</h2>
 <div class="description"><p>Description of vid3.</p>

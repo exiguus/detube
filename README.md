@@ -40,8 +40,11 @@ video/playlist URLs →      videos + metadata markdown →      pages + images 
   global newest list; exhausted channels are skipped. The other section follows
   with its last downloaded preview and previous downloads. Each channel gets
   a page with its avatar, description, newest video with inline preview
-  player, and all others listed and linked. Video pages add **Newer/Older**
-  navigation within the same channel. **Stats** (`/stats/`) shows
+  player, and all others listed and linked. Video pages start with **Prev/Next**
+  navigation within the same channel; labels stay visible while long titles
+  are ellipsized so both links share one row. Pages include a skip link,
+  labelled landmarks, meaningful image/link names, scoped table headers and
+  visible keyboard focus. **Stats** (`/stats/`) shows
   current data-directory and downloaded-media usage, the total size cap and
   per-channel keep limit, the last archive run, archive totals and a
   per-channel media/video table.
@@ -241,6 +244,10 @@ The sitegen golden test compares the whole generated site byte-for-byte
 against `internal/sitegen/testdata/golden/` — after an intentional template,
 CSS or fixture change, regenerate with
 `GOLDEN_UPDATE=1 go test ./internal/sitegen/ -run TestGoldenSite`.
+
+The accessibility markup is not a complete WCAG or caption audit. The current
+archive has no subtitle files, so caption accessibility still needs manual
+review.
 
 Archive runs are tested against a fake yt-dlp binary (no network); live
 YouTube downloads are not part of the test suite.

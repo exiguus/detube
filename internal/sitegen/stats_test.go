@@ -44,17 +44,27 @@ func TestVideoNavigation(t *testing.T) {
 	t.Parallel()
 	root := generateStatsFixture(t)
 	middle := readGeneratedPage(t, root, "videos/vid05.html")
-	requirePageContains(t, middle, `href="/videos/vid06.html">Newer: Video vid06`)
-	requirePageContains(t, middle, `href="/videos/vid04.html">Older: Video vid04`)
+	requirePageContains(t, middle, `class="prev" rel="prev" href="/videos/vid06.html"`)
+	requirePageContains(t, middle, `class="next" rel="next" href="/videos/vid04.html"`)
+	requirePageContains(t, middle, `<span class="video-nav-label">Prev:</span>`)
+	requirePageContains(t, middle, `<span class="video-nav-label">Next:</span>`)
+	requirePageContains(t, middle, `<span class="video-nav-title">Video vid06</span>`)
+	requirePageContains(t, middle, `<span class="video-nav-title">Video vid04</span>`)
+	requirePageOrder(t, middle,
+		`<nav class="video-nav"`,
+		`<h1>Video vid05</h1>`,
+		`<figure class="player">`,
+		`<table class="meta">`,
+	)
 	newest := readGeneratedPage(t, root, "videos/vid09.html")
-	requirePageContains(t, newest, "Older: Video vid08")
-	if bytes.Contains(newest, []byte("Newer:")) {
-		t.Error("newest channel video has a newer neighbor")
+	requirePageContains(t, newest, `<span class="video-nav-title">Video vid08</span>`)
+	if bytes.Contains(newest, []byte(`video-nav-label">Prev:`)) {
+		t.Error("newest channel video has a previous neighbor")
 	}
 	oldest := readGeneratedPage(t, root, "videos/vid00.html")
-	requirePageContains(t, oldest, "Newer: Video vid01")
-	if bytes.Contains(oldest, []byte("Older:")) {
-		t.Error("oldest channel video has an older neighbor")
+	requirePageContains(t, oldest, `<span class="video-nav-title">Video vid01</span>`)
+	if bytes.Contains(oldest, []byte(`video-nav-label">Next:`)) {
+		t.Error("oldest channel video has a next neighbor")
 	}
 	other := readGeneratedPage(t, root, "videos/other1.html")
 	if bytes.Contains(other, []byte(`class="video-nav"`)) {
@@ -62,6 +72,23 @@ func TestVideoNavigation(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "site", "other")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("old other page still exists: %v", err)
+	}
+}
+
+func TestVideoNavigationLayout(t *testing.T) {
+	t.Parallel()
+	root := generateStatsFixture(t)
+	style, err := os.ReadFile(filepath.Join(root, "site", "style.css"))
+	if err != nil {
+		t.Fatalf("read stylesheet: %v", err)
+	}
+	for _, want := range []string{
+		"flex-wrap: nowrap;",
+		"max-width: 50%;",
+		"text-overflow: ellipsis;",
+		"white-space: nowrap;",
+	} {
+		requirePageContains(t, style, want)
 	}
 }
 

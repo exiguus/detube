@@ -13,6 +13,24 @@ tracking, no recommendations, no account. The owner decides what gets
 archived by editing one file; detube downloads it with yt-dlp and serves it
 from their own server.
 
+## 2026-12-31 — Accessibility and Prev/Next navigation (owner review)
+
+The generated pages include a skip link, one labelled main landmark, labelled
+navigation, meaningful image/link names, an accessible video name, scoped
+table headers and visible keyboard focus. Video navigation now starts
+immediately inside `<main>`, before the title and player. It uses **Prev/Next**
+for the previous and next entries in newest-first channel order. Each link is
+limited to 50% of the row, wrapping is disabled, and only the title span
+ellipsizes so the direction labels remain visible.
+
+The owner requested no lint/format installation. The temporary npm/Node
+tooling was removed; final verification uses the existing Go tooling and
+direct current-site inspection only. `make all` passes, the golden site was
+regenerated, and all 14 current video pages passed the navigation/CSS
+inspection. Health, landing, Stats, stylesheet and a served video page returned
+HTTP 200. No live archive was run. These checks are not a complete WCAG or
+caption audit; the current archive has no subtitle files.
+
 ## 2026-12-31 — Stats, landing order and video navigation (task round, 3/6)
 
 The landing page now shows at most **6 newest channel videos above the
@@ -21,7 +39,7 @@ global newest sort. Exhausted channels are skipped, and Other-section videos
 stay only in their own section. Channel rows include media size and video
 count. The former `/other/` page was
 replaced by `/stats/`; the other-section last-downloaded preview and previous
-list moved to the landing page. Video pages link to their **Newer/Older**
+list moved to the landing page. At this stage, video pages linked to their
 neighbors in the same newest-first order as the channel page. Other-section
 videos never participate in channel navigation or counts.
 

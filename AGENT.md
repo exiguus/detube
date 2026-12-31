@@ -18,8 +18,9 @@ detube is a **personal YouTube archiver**. It should:
    filesystem metrics snapshot: a landing page with 6 newest channel-mixed
    videos above all channels plus the other-section preview/list, one page per
    channel (avatar, description, newest video with inline preview, all others listed and
-   linked), video pages with Newer/Older channel navigation, and a Stats page
-   with usage, limits, the last archive run and per-channel statistics.
+   linked), video pages with top-of-content Prev/Next channel navigation and
+   ellipsized titles, and a Stats page with usage, limits, the last archive run
+   and per-channel statistics.
 4. Serve the website and the media files (`/media/`, Range requests for
    seeking) from a small Go HTTP server, so the archive can be watched in
    the browser without opening youtube.com.
@@ -100,8 +101,8 @@ All core packages are implemented, tested and lint-clean:
   goldmark safe-mode markdown) into `<data>/site/`: landing page (up to 6
   newest videos interleaved round-robin in channel-list order, then the
   other-section preview/list), channel pages,
-  video pages with Newer/Older channel navigation, Stats page, shared CSS
-  (dark theme), a robots.txt forbidding all crawlers, deterministically
+  video pages with top-of-content Prev/Next channel navigation, Stats page,
+  shared CSS (dark theme), a robots.txt forbidding all crawlers, deterministically
   generated icons (play-button triangle, `icon.go`), video thumbnails converted
   to lossy WebP (max 640px) and channel avatars to WebP (max 256px) in
   `image.go`; source files never modified). Channel pages show the stored name,
@@ -114,7 +115,11 @@ All core packages are implemented, tested and lint-clean:
   video/audio files only. Rebuilds the directory from scratch each run (stale
   pages disappear). Every page carries `noindex, nofollow, noarchive` meta tags,
   a generator meta and a date meta; video pages carry OpenGraph tags built from
-  `WEB_BASE_URL`.
+  `WEB_BASE_URL`. Pages include a skip link, one labelled main landmark,
+  labelled navigation, meaningful image/link names, scoped table headers and
+  visible focus styles. Prev/Next labels remain visible while title spans
+  ellipsize at a maximum of 50% per link. These measures are not a complete
+  WCAG or caption audit; the current archive has no subtitle files.
 - **`internal/storage`**, **`internal/model`**: markdown+YAML-frontmatter
   store (atomic writes, corrupt-file quarantine, idempotent upserts), domain
   types (Channel, Video, RunStatus, NotifyState), separate ordinary/archive
