@@ -39,8 +39,9 @@ video/playlist URLs →      videos + metadata markdown →      pages + images 
   round-robin in channel-list order, so one channel cannot dominate the
   global newest list; exhausted channels are skipped. The other section follows
   with its last downloaded preview and previous downloads. Each channel gets
-  a page with its avatar, description, newest video with inline preview
-  player, and all others listed and linked. Video pages start with **Prev/Next**
+  a page with its avatar, newest video with inline preview player, and all
+  others listed and linked, followed by the About description at the bottom.
+  Video pages start with **Prev/Next**
   navigation within the same channel; labels stay visible while long titles
   are ellipsized so both links share one row. Pages include a skip link,
   labelled landmarks, meaningful image/link names, scoped table headers and
@@ -54,6 +55,12 @@ video/playlist URLs →      videos + metadata markdown →      pages + images 
   (capped at 1080p, audio at 160 kbit/s) and moves the moov atom to the
   front (faststart), so playback starts immediately and every browser can
   play the files.
+- **Browser loading**: card and list images use lazy loading and asynchronous
+  decoding; the channel-header avatar stays eager. Thumbnails and players
+  include intrinsic `width`/`height` when available. Embedded previews use
+  `preload="none"` and posters, while main video pages use
+  `preload="metadata"`. Optional info.json dimensions are best-effort and are
+  omitted when unavailable.
 - **Gentle downloads**: everything is strictly sequential, with pauses
   between URL entries (`DETUBE_CHANNEL_DELAY_SECONDS`), a per-run channel
   cap (`DETUBE_MAX_CHANNELS_PER_RUN`), sleeps between requests,

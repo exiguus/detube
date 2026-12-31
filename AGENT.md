@@ -17,10 +17,10 @@ detube is a **personal YouTube archiver**. It should:
 3. Generate a static website from the markdown data and a pre-rebuild
    filesystem metrics snapshot: a landing page with 6 newest channel-mixed
    videos above all channels plus the other-section preview/list, one page per
-   channel (avatar, description, newest video with inline preview, all others listed and
-   linked), video pages with top-of-content Prev/Next channel navigation and
-   ellipsized titles, and a Stats page with usage, limits, the last archive run
-   and per-channel statistics.
+   channel (avatar, newest video with inline preview, all others listed and linked,
+   then the About description), video pages with top-of-content Prev/Next channel
+   navigation and ellipsized titles, and a Stats page with usage, limits, the last
+   archive run and per-channel statistics.
 4. Serve the website and the media files (`/media/`, Range requests for
    seeking) from a small Go HTTP server, so the archive can be watched in
    the browser without opening youtube.com.
@@ -105,12 +105,13 @@ All core packages are implemented, tested and lint-clean:
   shared CSS (dark theme), a robots.txt forbidding all crawlers, deterministically
   generated icons (play-button triangle, `icon.go`), video thumbnails converted
   to lossy WebP (max 640px) and channel avatars to WebP (max 256px) in
-  `image.go`; source files never modified). Channel pages show the stored name,
-  safe-rendered description and avatar; landing channel rows show avatars,
-  video counts and media sizes. Channels with videos but no metadata file get
-  a synthesized page. All links are site-absolute (`/...`): the site is served
-  from the server root. Stats snapshots the last archive report and filesystem
-  sizes before removing the old site: data-directory size is the logical sum
+  `image.go`; source files never modified). Channel pages show the stored name
+  and avatar, with the safe-rendered About description after the All videos
+  list; landing channel rows show avatars, video counts and media sizes.
+  Channels with videos but no metadata file get a synthesized page. All links
+  are site-absolute (`/...`): the site is served from the server root. Stats
+  snapshots the last archive report and filesystem sizes before removing the
+  old site: data-directory size is the logical sum
   of all files then present, while total/per-channel media sizes count
   video/audio files only. Rebuilds the directory from scratch each run (stale
   pages disappear). Every page carries `noindex, nofollow, noarchive` meta tags,
@@ -118,8 +119,13 @@ All core packages are implemented, tested and lint-clean:
   `WEB_BASE_URL`. Pages include a skip link, one labelled main landmark,
   labelled navigation, meaningful image/link names, scoped table headers and
   visible focus styles. Prev/Next labels remain visible while title spans
-  ellipsize at a maximum of 50% per link. These measures are not a complete
-  WCAG or caption audit; the current archive has no subtitle files.
+  ellipsize at a maximum of 50% per link. Browser loading uses lazy/asynchronous
+  images (with an eager channel-header avatar), intrinsic thumbnail and player
+  dimensions, posters, and contextual preload: `none` for embedded previews and
+  `metadata` for main video pages. `media.go` reads generated thumbnail sizes
+  and optional sibling info.json dimensions; missing values are omitted without
+  failing generation. These measures are not a complete WCAG or caption audit;
+  the current archive has no subtitle files.
 - **`internal/storage`**, **`internal/model`**: markdown+YAML-frontmatter
   store (atomic writes, corrupt-file quarantine, idempotent upserts), domain
   types (Channel, Video, RunStatus, NotifyState), separate ordinary/archive
@@ -150,7 +156,7 @@ All core packages are implemented, tested and lint-clean:
 | `internal/archiver/` | Archive run orchestration, media dir scanning, metadata upserts, archive.txt self-heal, retention pruning, shared media size measurement. |
 | `internal/notify/` | Telegram sender + digest/size-warning logic and notify-state transitions. |
 | `internal/handler/` | HTTP handlers: health/status, static site serving, media serving, client IP extraction. |
-| `internal/sitegen/` | Static website generator (landing/channel/video/Stats templates, navigation, metrics snapshot, thumbnail/avatar WebP conversion, generated icons). |
+| `internal/sitegen/` | Static website generator (landing/channel/video/Stats templates, navigation, metrics snapshot, thumbnail/avatar WebP conversion, loading metadata, generated icons). |
 | `internal/storage/` | Markdown + YAML frontmatter persistence and data/media/per-channel size measurement. |
 | `internal/model/` | Domain types stored as markdown frontmatter. |
 | `internal/humanize/` | Shared byte-size formatting for Telegram and Stats. |

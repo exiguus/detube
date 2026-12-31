@@ -13,6 +13,40 @@ tracking, no recommendations, no account. The owner decides what gets
 archived by editing one file; detube downloads it with yt-dlp and serves it
 from their own server.
 
+## 2026-12-31 — Channel About placement (owner review)
+
+The channel About description now renders at the bottom of the content, after
+the complete All videos list. The channel header, latest-video player, list,
+and safe markdown rendering are unchanged. `TestChannelAboutFollowsVideoList`
+locks the order from Latest video through the final list entry to About and its
+body.
+
+Goldens were regenerated and `make all` passes. Both current channel pages and
+one served channel page passed the same order inspection, with HTTP 200 for the
+served page. Verification used existing Go tooling and curl only; no packages
+were installed and no live archive was run.
+
+## 2026-12-31 — Browser loading optimization (task round, 5/6)
+
+Card and list images now use lazy loading and asynchronous decoding, while the
+channel-header avatar remains explicitly eager. Generated thumbnails and video
+players receive intrinsic `width`/`height` attributes when dimensions are
+available; CSS keeps both responsive with `height: auto`. Embedded previews use
+`preload="none"` and posters, while main video pages use `preload="metadata"`.
+
+`internal/sitegen/media.go` measures the generated thumbnail and reads optional
+sibling info.json dimensions through the shared yt-dlp parser. This avoids a
+markdown migration and works on the existing archive immediately. Missing or
+invalid optional metadata omits the attributes instead of failing sitegen.
+Focused tests cover preload contexts, real thumbnail/video dimensions, posters,
+and asynchronous decoding.
+
+Verification passed with `make all`, regenerated goldens, and direct inspection
+of the current site: 12 image elements and 16 player elements had the expected
+loading behavior and dimensions, with 16 valid posters. Served channel-preview
+and main-video checks returned HTTP 200. Verification used existing Go tooling
+and curl only; no packages were installed and no live archive was run.
+
 ## 2026-12-31 — Accessibility and Prev/Next navigation (owner review)
 
 The generated pages include a skip link, one labelled main landmark, labelled

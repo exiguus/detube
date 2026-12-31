@@ -105,7 +105,7 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 </html>
 {{ end }}
 {{ define "player" }}<figure class="player">
-{{ if .MediaURL }}<video controls preload="metadata" aria-label="{{ .Title }}"{{ if .Thumb }} poster="{{ .Thumb }}"{{ end }}>
+{{ if .MediaURL }}<video controls preload="{{ .Preload }}" aria-label="{{ .Title }}"{{ if and .Width .Height }} width="{{ .Width }}" height="{{ .Height }}"{{ end }}{{ if .Thumb }} poster="{{ .Thumb }}"{{ end }}>
 <source src="{{ .MediaURL }}">
 </video>{{ else }}<p class="muted">Media file missing.</p>{{ end }}
 <figcaption><a href="{{ .File }}">{{ .Title }}</a>{{ if .When }} <span class="muted">{{ .When }} · {{ .Duration }}</span>{{ end }}</figcaption>
@@ -121,14 +121,14 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 <h2>Newest videos</h2>
 {{ if .Newest }}<div class="grid">
 {{ range .Newest }}<figure class="card">
-{{ if .Thumb }}<a href="{{ .File }}"><img src="{{ .Thumb }}" alt="{{ .Title }}" loading="lazy"></a>{{ end }}
+{{ if .Thumb }}<a href="{{ .File }}"><img src="{{ .Thumb }}" alt="{{ .Title }}"{{ if and .ThumbWidth .ThumbHeight }} width="{{ .ThumbWidth }}" height="{{ .ThumbHeight }}"{{ end }} loading="lazy" decoding="async"></a>{{ end }}
 <figcaption><a href="{{ .File }}">{{ .Title }}</a><br><span class="muted">{{ .Channel }} · {{ .UploadDate }} · {{ .Duration }}</span></figcaption>
 </figure>
 {{ end }}</div>{{ else }}<p class="muted">No videos archived yet.</p>{{ end }}
 <h2>Channels</h2>
 {{ if .Channels }}<ul class="channels">
 {{ range .Channels }}<li>
-{{ if .Avatar }}<img class="channel-avatar" src="{{ .Avatar }}" alt="" width="48" height="48" loading="lazy">{{ end }}
+{{ if .Avatar }}<img class="channel-avatar" src="{{ .Avatar }}" alt="" width="48" height="48" loading="lazy" decoding="async">{{ end }}
 <span class="channel-summary"><a href="{{ .File }}">{{ .Name }}</a><br><span class="muted">{{ .VideoCount }} {{ plural .VideoCount "video" }} · {{ .MediaSize }}{{ if .LastArchivedAt }} · archived {{ .LastArchivedAt }}{{ end }}</span></span>
 {{ if .WebpageURL }}<a class="ext" href="{{ .WebpageURL }}" rel="noopener" aria-label="Original channel: {{ .Name }}">original</a>{{ end }}</li>
 {{ end }}</ul>{{ else }}<p>No channels yet. Add channel URLs to <code>urls.txt</code> and run <code>detube run</code>.</p>{{ end }}
@@ -142,16 +142,16 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 {{ template "foot" . }}{{ end }}
 {{ define "channel" }}{{ template "head" . }}
 <div class="channel-header">
-{{ if .Channel.Avatar }}<img class="channel-avatar channel-avatar-large" src="{{ .Channel.Avatar }}" alt="" width="128" height="128">{{ end }}
+{{ if .Channel.Avatar }}<img class="channel-avatar channel-avatar-large" src="{{ .Channel.Avatar }}" alt="" width="128" height="128" loading="eager" decoding="async">{{ end }}
 <div><h1>{{ .Channel.Name }}</h1>
 <p class="muted">{{ .Channel.VideoCount }} {{ plural .Channel.VideoCount "video" }}{{ if .Channel.LastArchivedAt }} · last archived {{ .Channel.LastArchivedAt }}{{ end }}{{ if .Channel.WebpageURL }} · <a href="{{ .Channel.WebpageURL }}" rel="noopener" aria-label="Original channel: {{ .Channel.Name }}">original channel</a>{{ end }}</p></div>
 </div>
-{{ if .Description }}<h2>About</h2>
-<div class="description">{{ .Description }}</div>{{ end }}
 {{ if .Newest }}<h2>Latest video</h2>
 {{ template "player" .Newest }}
 <h2>All videos</h2>
 {{ template "videolist" .Videos }}{{ else }}<p class="muted">No videos archived yet.</p>{{ end }}
+{{ if .Description }}<h2>About</h2>
+<div class="description">{{ .Description }}</div>{{ end }}
 {{ template "foot" . }}{{ end }}
 {{ define "video" }}{{ template "head" . }}
 {{ if or .Newer .Older }}<nav class="video-nav" aria-label="Channel video navigation">
@@ -203,7 +203,7 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 {{ if .Channels }}<div class="table-scroll"><table class="stats-table">
 <thead><tr><th scope="col">Channel</th><th scope="col">Media</th><th scope="col">Videos</th><th scope="col">Keep limit</th></tr></thead>
 <tbody>{{ range .Channels }}<tr>
-<td>{{ if .Avatar }}<img class="channel-avatar stats-avatar" src="{{ .Avatar }}" alt="" width="40" height="40" loading="lazy">{{ end }}<a href="{{ .File }}">{{ .Name }}</a></td>
+<td>{{ if .Avatar }}<img class="channel-avatar stats-avatar" src="{{ .Avatar }}" alt="" width="40" height="40" loading="lazy" decoding="async">{{ end }}<a href="{{ .File }}">{{ .Name }}</a></td>
 <td>{{ .MediaSize }}</td><td>{{ .VideoCount }}</td><td>{{ $.KeepLimit }}</td>
 </tr>{{ end }}</tbody>
 </table></div>{{ else }}<p class="muted">No channels archived yet.</p>{{ end }}
@@ -387,6 +387,7 @@ ul.videos li .when {
 
 .card img {
   width: 100%;
+  height: auto;
   display: block;
   aspect-ratio: 16 / 9;
   object-fit: cover;
@@ -403,6 +404,7 @@ ul.videos li .when {
 
 .player video {
   width: 100%;
+  height: auto;
   max-height: 70vh;
   background: #000;
   border-radius: 0.5rem;

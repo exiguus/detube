@@ -40,6 +40,19 @@ func TestLandingLayoutAndLimit(t *testing.T) {
 	}
 }
 
+func TestChannelAboutFollowsVideoList(t *testing.T) {
+	t.Parallel()
+	root := generateAccessibilityFixture(t)
+	page := readGeneratedPage(t, root, "channels/UCfake.html")
+	requirePageOrder(t, page,
+		"<h2>Latest video</h2>",
+		"<h2>All videos</h2>",
+		`href="/videos/vid2.html"`,
+		"<h2>About</h2>",
+		"About the fake channel.",
+	)
+}
+
 func TestVideoNavigation(t *testing.T) {
 	t.Parallel()
 	root := generateStatsFixture(t)

@@ -40,7 +40,8 @@ func TestGeneratedAccessibilityNamesAndTables(t *testing.T) {
 	t.Parallel()
 	root := generateAccessibilityFixture(t)
 	index := readGeneratedPage(t, root, "index.html")
-	requirePageContains(t, index, `<img src="/thumbs/vid1.webp" alt="First Video" loading="lazy">`)
+	requirePageContains(t, index, `alt="First Video"`)
+	requirePageContains(t, index, `loading="lazy" decoding="async"`)
 	requirePageContains(t, index, `aria-label="Original channel: Fake Channel"`)
 
 	video := readGeneratedPage(t, root, "videos/vid1.html")

@@ -12,8 +12,8 @@ import (
 )
 
 // InfoJSON is the subset of a yt-dlp info.json document (--write-info-json,
-// --dump-single-json for a single video) that the archiver needs. Unknown
-// fields are ignored.
+// --dump-single-json for a single video) that detube needs. Unknown fields are
+// ignored.
 type InfoJSON struct {
 	ID           string  `json:"id"`
 	Title        string  `json:"title"`
@@ -25,6 +25,8 @@ type InfoJSON struct {
 	UploadDate   string  `json:"upload_date"`
 	Timestamp    int64   `json:"timestamp"`
 	Duration     float64 `json:"duration"`
+	Width        int     `json:"width"`
+	Height       int     `json:"height"`
 	WebpageURL   string  `json:"webpage_url"`
 	OriginalURL  string  `json:"original_url"`
 	Ext          string  `json:"ext"`

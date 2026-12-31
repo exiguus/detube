@@ -44,6 +44,8 @@ const infoFixture = `{
 	"upload_date": "20261217",
 	"timestamp": 1797526806,
 	"duration": 1116,
+	"width": 1920,
+	"height": 1080,
 	"webpage_url": "https://www.youtube.com/watch?v=89N5SRdfMGA",
 	"original_url": "https://www.youtube.com/watch?v=89N5SRdfMGA",
 	"ext": "webm",
@@ -158,6 +160,9 @@ func TestParseInfoJSON(t *testing.T) {
 	}
 	if info.Ext != "webm" {
 		t.Errorf("ext = %q", info.Ext)
+	}
+	if info.Width != 1920 || info.Height != 1080 {
+		t.Errorf("dimensions = %dx%d, want 1920x1080", info.Width, info.Height)
 	}
 }
 

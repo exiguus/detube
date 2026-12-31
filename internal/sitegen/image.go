@@ -43,6 +43,29 @@ const (
 	thumbWebPMethod = 4
 )
 
+// dimensions is an intrinsic image or video size in pixels.
+type dimensions struct {
+	width  int
+	height int
+}
+
+// noDimensions returns the empty dimensions used when metadata is unavailable.
+func noDimensions() dimensions {
+	return dimensions{width: 0, height: 0}
+}
+
+// decodeImageDimensions reads the intrinsic size of an encoded image.
+func decodeImageDimensions(data []byte) (dimensions, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return noDimensions(), fmt.Errorf("decode image dimensions: %w", err)
+	}
+	if config.Width <= 0 || config.Height <= 0 {
+		return noDimensions(), nil
+	}
+	return dimensions{width: config.Width, height: config.Height}, nil
+}
+
 // writeThumbs converts the thumbnails of all videos to WebP and copies them
 // into the site below thumbs/. It returns a map of video ID to the
 // site-absolute path of the converted thumbnail. Videos without a thumbnail

@@ -34,6 +34,7 @@ type siteData struct {
 	videos       []*model.Video
 	bodies       map[string]string
 	thumbs       map[string]string
+	media        map[string]mediaMetadata
 	channelFiles map[string]string
 	generated    string
 	metrics      siteMetrics
@@ -67,11 +68,21 @@ type videoRow struct {
 	Duration     string
 	File         string
 	Thumb        string
+	ThumbWidth   int
+	ThumbHeight  int
 	MediaURL     string
+	Width        int
+	Height       int
+	Preload      string
 	WebpageURL   string
 	UploadDate   string
 	DownloadedAt string
 }
+
+const (
+	preloadNone     = "none"
+	preloadMetadata = "metadata"
+)
 
 // newSiteData builds the site data from the stored channels, video docs and
 // metrics snapshot. Channels that have videos but no metadata file (e.g.
@@ -157,6 +168,7 @@ func newSiteData(
 		videos:       videos,
 		bodies:       bodies,
 		thumbs:       map[string]string{},
+		media:        map[string]mediaMetadata{},
 		channelFiles: channelFiles,
 		generated:    generated,
 		metrics:      metrics,
@@ -170,6 +182,7 @@ func buildVideoRow(video *model.Video, data *siteData, when string) videoRow {
 	if video.MediaFile != "" {
 		mediaURL = "/" + video.MediaFile
 	}
+	metadata := data.media[video.ID]
 	return videoRow{
 		ID:           video.ID,
 		Title:        video.Title,
@@ -179,7 +192,12 @@ func buildVideoRow(video *model.Video, data *siteData, when string) videoRow {
 		Duration:     formatDuration(video.Duration),
 		File:         "/" + videosDirName + "/" + storage.SanitizeName(video.ID) + ".html",
 		Thumb:        data.thumbs[video.ID],
+		ThumbWidth:   metadata.thumbnail.width,
+		ThumbHeight:  metadata.thumbnail.height,
 		MediaURL:     mediaURL,
+		Width:        metadata.video.width,
+		Height:       metadata.video.height,
+		Preload:      preloadNone,
 		WebpageURL:   video.WebpageURL,
 		UploadDate:   video.UploadDate,
 		DownloadedAt: shortDate(video.DownloadedAt),

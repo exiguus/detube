@@ -115,6 +115,7 @@ func (g *Generator) Generate() error {
 		return err
 	}
 	data.thumbs = thumbs
+	data.media = g.loadMediaMetadata(data.videos, thumbs)
 	avatars, err := g.writeAvatars(channels)
 	if err != nil {
 		return err
@@ -312,6 +313,7 @@ func (g *Generator) writeVideos(tmpl *template.Template, data *siteData) error {
 	neighbors := channelVideoNeighbors(data.videos)
 	for _, video := range data.videos {
 		row := buildVideoRow(video, data, video.UploadDate)
+		row.Preload = preloadMetadata
 		pair := neighbors[video.ID]
 		page := videoPage{
 			pageBase: pageBase{
