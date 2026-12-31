@@ -34,6 +34,11 @@ video/playlist URLs →      videos + metadata markdown →      pages + images 
   when configured.
 - **Other section**: add a single video or playlist URL to the same file;
   it is downloaded into the "other" section (playlists download fully).
+- **Miniflux import**: `detube import` reads feed subscriptions through the
+  Miniflux API and adds at most 10 previously unlisted YouTube URLs to the same
+  URL file. Existing URLs are deduplicated before the cap; remaining new URLs
+  are deferred to the next import. It only edits `urls.txt` and never starts
+  downloads itself.
 - **Website**: the landing page shows up to 6 newest channel videos above all
   channels (avatars, video counts and media sizes). Videos are interleaved
   round-robin in channel-list order, so one channel cannot dominate the
@@ -109,6 +114,38 @@ shape (`/@handle`, `/channel/<id>`, `/c/<name>`, `/user/<name>`); everything
 else is treated as a single video or playlist. Channel URLs without an
 explicit tab are normalized to the channel's `/videos` tab (newest first).
 
+### Miniflux import
+
+Set `MINIFLUX_URL` to the Miniflux base URL (without `/v1`) and
+`MINIFLUX_API_KEY` to an API key from **Settings > API Keys** in `.env`, then
+run:
+
+```bash
+./bin/detube import       # add up to 10 new YouTube URLs
+./bin/detube run          # optionally archive them afterwards
+```
+
+The importer reads `GET /v1/feeds` with the `X-Auth-Token` header. It prefers
+each feed's `site_url`, falls back to `feed_url`, and converts YouTube
+`videos.xml` feed URLs to their channel, user or playlist page. Non-YouTube and
+unusable feeds are skipped. One usable URL is considered per feed; duplicates
+already in `urls.txt` or in the same response do not consume the 10-URL cap.
+The file is updated atomically only when something is added, and a missing file
+is created. New URLs are normalized to HTTPS and canonical YouTube hosts;
+handle case and common tracking parameters are normalized for deduplication.
+Watch, youtu.be and shorts URLs with the same video ID and playlist context also
+count as duplicates. Playlist IDs are preserved, while playlist-page start times
+are removed. Playlist pages and video+playlist URLs remain distinct because
+their archive behavior can differ. Import does not invoke yt-dlp; run `archive`
+or `run` separately when you want
+to download the newly listed URLs.
+
+Use HTTPS for `MINIFLUX_URL` on untrusted networks: plain HTTP sends the API
+key in cleartext. `make import` and `scripts/miniflux-import.sh` use the same
+`flock` lock as the optional cron job. Do not run independent direct imports
+concurrently: atomic replacement prevents corrupt files but does not serialize
+two read-modify-write import processes.
+
 ## Commands
 
 ```bash
@@ -118,15 +155,16 @@ explicit tab are normalized to the channel's `/videos` tab (newest first).
 ./bin/detube sitegen   # regenerate the static website from the metadata
 ./bin/detube run       # pipeline: archive -> sitegen
 ./bin/detube notify    # Telegram digest of the newest not-yet-notified videos
+./bin/detube import    # add up to 10 new YouTube URLs from Miniflux feeds
 ./bin/detube help      # usage
 ```
 
 After every command, `status.md` in the data directory records the outcome
 (command, timestamps, ok/error) so failed cron runs stay visible. `archive`
 and `run` also write `archive-status.md` with the last archive report,
-including startup validation failures. Sitegen and notify leave that file
-untouched, so Stats always describes the last archive run; a `run` pipeline
-renders the report it just produced.
+including startup validation failures. Sitegen, notify and import leave that
+file untouched, so Stats always describes the last archive run; a `run`
+pipeline renders the report it just produced.
 
 ## Docker
 
@@ -143,6 +181,7 @@ docker compose run --rm --no-deps detube run      # archive + sitegen
 docker compose run --rm --no-deps detube archive  # downloads only
 docker compose run --rm --no-deps detube sitegen  # site rebuild only
 docker compose run --rm --no-deps detube notify    # Telegram digest
+make import                                       # flock'd Miniflux URL import
 ```
 
 ## Host cron
@@ -158,7 +197,9 @@ the paths. Three independent jobs are provided:
 
 The scripts use `flock` so overlapping runs never happen. The digest only
 contains videos that were not notified before — days without new uploads
-send nothing.
+send nothing. `scripts/miniflux-import.sh` is an optional, commented cron
+example scheduled daily at 22:00: each run imports at most 10 new URLs and
+leaves downloading to the regular archive job.
 
 ## Configuration
 
@@ -176,6 +217,7 @@ All configuration lives in `.env` (gitignored, never commit). See
 | `DETUBE_CHANNEL_DELAY_SECONDS` | `10` | pause between URL entries (0 = off) |
 | `DETUBE_MAX_TOTAL_SIZE_GB` | `100` | total media size cap in GiB, Telegram warning above (0 = off) |
 | `DETUBE_YTDLP` | `yt-dlp` | yt-dlp binary name or path |
+| `MINIFLUX_URL` / `MINIFLUX_API_KEY` | — | Miniflux base URL and API token for `import` (max 10 new URLs per run) |
 | `TELEGRAM_TOKEN` / `TELEGRAM_CHAT_ID` | — | Telegram bot credentials (digest + size warning) |
 | `DETUBE_TELEGRAM_NEWEST` | `3` | newest videos per daily digest |
 | `PORT` | `8080` | HTTP port |
@@ -261,6 +303,7 @@ YouTube downloads are not part of the test suite.
 
 ## Roadmap
 
-- **Miniflux integration**: new items in a Miniflux feed trigger an archive
-  update for the channel; Miniflux YouTube subscriptions feed the channel
-  list (next step, deliberately not built yet).
+- **Miniflux entry automation**: new items in a Miniflux feed could trigger an
+  archive update automatically. Subscription import is already available via
+  `detube import`; automatic entry-triggered runs are deliberately not built
+  yet.

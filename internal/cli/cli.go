@@ -45,6 +45,7 @@ Commands:
   sitegen   Generate the static website from the markdown data.
   run       Pipeline: archive -> sitegen.
   notify    Send the newest not-yet-notified videos via Telegram.
+  import    Add up to 10 new YouTube URLs from Miniflux feeds to the URL list.
   help      Show this help text.
 
 The URL list file (DETUBE_URL_FILE, default <data>/urls.txt) holds one URL
@@ -231,6 +232,8 @@ func dispatch(
 		return runPipeline(ctx, cfg, store, logger)
 	case config.CommandNotify:
 		return runNotify(ctx, cfg, store, logger)
+	case config.CommandImport:
+		return runImport(ctx, cfg, logger)
 	default:
 		return &unknownCommandError{Command: command}
 	}

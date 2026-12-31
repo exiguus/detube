@@ -27,6 +27,9 @@ detube is a **personal YouTube archiver**. It should:
 5. Run everything in Docker (image includes yt-dlp + ffmpeg); storage is a
    host-mounted `/data` volume; archive updates and site rebuilds are
    triggered from host cron jobs.
+6. Optionally import up to 10 previously unlisted YouTube URLs per run from
+   Miniflux feed subscriptions into the same URL file; import never starts
+   downloads itself.
 
 The point of the project is privacy and independence: no ads, no tracking,
 no algorithmic feed — just the videos their owner explicitly archived.
@@ -37,14 +40,15 @@ All core packages are implemented, tested and lint-clean:
 
 - **CLI** (`internal/cli`): subcommands `serve` (default), `archive`,
   `sitegen`, `run` (pipeline: archive → sitegen), `notify` (Telegram
-  digest), `help`. Loads `.env`, builds config/logger/storage, validates
+  digest), `import` (bounded Miniflux URL import), `help`. Loads `.env`,
+  builds config/logger/storage, validates
   the configuration for the command at startup (`Config.Validate` hard
   errors, `FallbackWarnings` warnings), dispatches, and writes `status.md`
   after every command. `archive`/`run` also write `archive-status.md` with
   the last archive report, including validation failures, before any sitegen
-  step; sitegen/notify leave it untouched. They additionally check the total
-  media size against the cap and send a Telegram warning when above (best
-  effort, never fails the run).
+  step; sitegen/notify/import leave it untouched. `archive`/`run` additionally
+  check the total media size against the cap and send a Telegram warning when
+  above (best effort, never fails the run).
 - **HTTP server** (root package `detube`, `main.go`): `Run(cfg, logger)`
   with graceful shutdown; serves `GET /healthz`, `GET /health`,
   `GET /api/v1/status` (rate-limited), the generated static website at `/`
@@ -60,6 +64,9 @@ All core packages are implemented, tested and lint-clean:
   normalized to the channel's `/videos` tab (newest first; an explicit tab
   like `/shorts` is kept); everything else (watch, youtu.be, playlists,
   shorts, other sites) is "other". Missing schemes default to https.
+  `AppendYouTube` preserves existing content, deduplicates channel roots and
+  their `/videos` tabs, applies the import cap after deduplication, and writes
+  additions atomically only when the file changes.
 - **`internal/ytdlp`**: yt-dlp runner (exec with context, working directory
   = data dir, structural args on the command line: `--ignore-config` and
   `--config-locations` (only the archive's own conf file is loaded; user
@@ -97,6 +104,12 @@ All core packages are implemented, tested and lint-clean:
   pure digest logic: newest not-yet-notified videos, digest and size
   warning message builders, and the notify-state transitions (sent IDs
   capped at 500, size warning cooldown 24 h).
+- **`internal/miniflux`**: Miniflux REST client and feed-import orchestration.
+  `GET /v1/feeds` uses the `X-Auth-Token` header, a timeout, a bounded response
+  and no redirects. Site URLs are preferred over feed URLs; YouTube
+  `videos.xml` endpoints are converted to channel, user or playlist pages.
+  Non-YouTube/unusable feeds are skipped. Import appends at most 10 new URLs
+  per run through `urls.AppendYouTube` and never invokes yt-dlp.
 - **`internal/sitegen`**: static website generator (html/template +
   goldmark safe-mode markdown) into `<data>/site/`: landing page (up to 6
   newest videos interleaved round-robin in channel-list order, then the
@@ -151,7 +164,8 @@ All core packages are implemented, tested and lint-clean:
 | `internal/cli/` | Subcommand dispatch, dotenv/config loading, logger setup, status.md + archive-status.md writing. |
 | `internal/api/` | Wire types for the HTTP API. |
 | `internal/config/` | Dotenv loader, `Load()` with defaults and hard caps, `validate.go` (command-scoped startup validation), `warnings.go` (fallback warnings), `proxies.go`. |
-| `internal/urls/` | URL list file parsing + channel/other classification. |
+| `internal/urls/` | URL list parsing/classification + bounded, deduplicating atomic YouTube imports. |
+| `internal/miniflux/` | Miniflux `/v1/feeds` client, YouTube URL extraction and import orchestration. |
 | `internal/ytdlp/` | yt-dlp runner, JSON types/parsers, default yt-dlp.conf. |
 | `internal/archiver/` | Archive run orchestration, media dir scanning, metadata upserts, archive.txt self-heal, retention pruning, shared media size measurement. |
 | `internal/notify/` | Telegram sender + digest/size-warning logic and notify-state transitions. |
@@ -162,7 +176,7 @@ All core packages are implemented, tested and lint-clean:
 | `internal/humanize/` | Shared byte-size formatting for Telegram and Stats. |
 | `internal/ratelimit/` | Per-client rate limiter (web service). |
 | `internal/version/` | Application identity constants (module path, name, version). Bump `Version` on release; keep `Module` in sync with go.mod. After a bump, regenerate the sitegen goldens (the generator meta tag changes on every page). |
-| `scripts/` | Host cron job scripts (`archive-update.sh`, `site-rebuild.sh`, `daily-notify.sh`, `lib.sh`) + `crontab.example`. |
+| `scripts/` | Host cron job scripts (`archive-update.sh`, `site-rebuild.sh`, `daily-notify.sh`, `miniflux-import.sh`, `lib.sh`) + `crontab.example`. |
 | `.env` | **Gitignored.** All sensitive configuration — never commit. |
 | `.env.example` | Committed sample of `.env` with placeholders — keep in sync. |
 | `Makefile`, `Dockerfile`, `docker-compose.yml` | Build/run tooling — keep updated when names change. |
@@ -173,7 +187,7 @@ All core packages are implemented, tested and lint-clean:
 Data layout inside the data directory (`./data` locally, `/data` in Docker):
 
 ```text
-urls.txt                     URL list (channels + videos/playlists), # comments
+urls.txt                     URL list (manual + Miniflux imports), # comments
 yt-dlp.conf                  yt-dlp configuration (written on first run, editable)
 archive.txt                  yt-dlp download archive (downloaded video IDs)
 status.md                    outcome of the last executed command
@@ -205,6 +219,7 @@ make archive       # one-shot: docker compose run --rm --no-deps detube archive
 make sitegen       # one-shot: docker compose run --rm --no-deps detube sitegen
 make pipeline      # one-shot: docker compose run --rm --no-deps detube run
 make notify        # one-shot: docker compose run --rm --no-deps detube notify
+make import        # flock'd one-shot import via scripts/miniflux-import.sh
 ```
 
 CLI subcommands (local binary or `docker compose run --rm --no-deps detube <cmd>`):
@@ -215,12 +230,15 @@ CLI subcommands (local binary or `docker compose run --rm --no-deps detube <cmd>
 ./bin/detube sitegen   # regenerate the static website
 ./bin/detube run       # pipeline: archive -> sitegen
 ./bin/detube notify    # Telegram digest of the newest not-yet-notified videos
+./bin/detube import    # add up to 10 new YouTube URLs from Miniflux feeds
 ./bin/detube help      # usage
 ```
 
 Host cron (see `scripts/crontab.example`): archive update every 6 hours,
 site rebuild daily 04:00, Telegram digest daily 18:00 — independent
 schedules, all scripts `flock` per job so overlapping runs never happen.
+`miniflux-import.sh` is an optional commented daily 22:00 schedule; each import
+adds at most 10 new URLs and leaves downloads to the regular archive job.
 
 ## Code conventions
 
@@ -329,6 +347,42 @@ Enforced by `.golangci.yml` (very strict — run `make lint` before finishing):
   to the next run and counted in the report as `ChannelsDeferred`). No
   concurrency that could hammer YouTube.
 
+### Miniflux import
+
+- `detube import` reads `GET /v1/feeds` from `MINIFLUX_URL` with
+  `MINIFLUX_API_KEY` in the `X-Auth-Token` header. Both settings are hard
+  errors when missing; the base URL must be absolute HTTP(S), without query,
+  fragment or user information. Use HTTPS on untrusted networks: plain HTTP
+  sends the API key in cleartext. The API key must never be logged or placed in
+  a request URL, redirects are not followed, and connection-error details
+  (URL, hostname, IP and port) are suppressed before they reach logs or
+  `status.md`; the original cause remains available through error unwrapping.
+- One usable YouTube URL is considered per feed, preferring `site_url` and
+  falling back to `feed_url`. YouTube `videos.xml` URLs are converted to
+  channel, user or playlist pages; non-YouTube and unusable feeds are skipped.
+- **At most 10 new URLs are added per import** (`miniflux.MaxImportURLs`).
+  Deduplication against the existing file and the current batch happens before
+  the cap. Host/scheme variants, channel handle case, root versus `/videos`,
+  common tracking parameters, and watch/youtu.be/shorts forms with the same
+  video ID and playlist context are canonicalized for comparison. Playlist IDs
+  are retained, playlist-page start times are removed, and playlist pages stay
+  distinct from video+playlist URLs because their archive behavior can differ.
+  New URLs are written in clean HTTPS form with known trackers removed;
+  meaningful playlist IDs and video start times remain. Additional unique URLs
+  are reported as deferred and remain eligible for the
+  next import; already listed URLs never consume the cap.
+- Existing comments, blank lines and invalid lines are preserved. A missing
+  URL file is created when the first URL is added; writes are atomic and a
+  no-op import does not rewrite the file. Import only edits `DETUBE_URL_FILE`:
+  it never invokes yt-dlp, archive or sitegen, and leaves `archive-status.md`
+  untouched. Run `archive` or `run` separately to download new entries.
+  `make import` and `scripts/miniflux-import.sh` share the cron `flock` lock.
+  Independent direct imports must not run concurrently: atomic replacement
+  prevents corruption but does not serialize their read-modify-write cycles.
+- API, response-decoding and file-write failures fail the import and are
+  recorded in `status.md`. Invalid individual feeds are skipped rather than
+  aborting the batch.
+
 ### Telegram notifications
 
 - `detube notify` sends the newest not-yet-notified videos
@@ -386,6 +440,10 @@ Hard errors (`Validate`), scoped per command:
 - `notify`: `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` set, `WEB_BASE_URL` an
   absolute http(s) URL (digest links break silently otherwise; it should be
   reachable from the devices reading the digest).
+- `import`: `MINIFLUX_URL` an absolute http(s) base URL without query,
+  fragment or user information, and `MINIFLUX_API_KEY` set. `DETUBE_URL_FILE`
+  may be missing so the first import can create it, but must not be a
+  directory. Import does not require yt-dlp or `WEB_BASE_URL`.
 
 Warnings (`FallbackWarnings`, `internal/config/warnings.go`), logged by the
 CLI before dispatch: every key whose getter **silently fell back** to its
@@ -428,10 +486,12 @@ Empty values never warn: they mean "use the default" by design.
   the two in sync when adding variables; defaults are enforced in
   `internal/config`.
 - Current sensitive keys: `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` (bot
-  credentials), `TRUSTED_PROXIES` (real proxy CIDRs). The URL file
+  credentials), `MINIFLUX_API_KEY` (API token), `MINIFLUX_URL` (private
+  instance address), and `TRUSTED_PROXIES` (real proxy CIDRs). The URL file
   (`data/urls.txt`) reveals the owner's interests — it lives in the
   gitignored data directory, not in the repo. The bot token travels in the
-  Telegram API URL — never log request URLs.
+  Telegram API URL — never log request URLs. The Miniflux token travels only
+  in `X-Auth-Token`; never log it or forward it through redirects.
 - The app loads `.env` at startup (`internal/config.LoadDotEnv`, path
   overridable via `ENV_FILE`); real environment variables win. Docker
   Compose injects it via `env_file`; direct `docker run` uses

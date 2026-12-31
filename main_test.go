@@ -39,6 +39,10 @@ func testConfig(dataDir string) config.Config {
 			ChatID:  "",
 			NewestN: 3,
 		},
+		Miniflux: config.MinifluxConfig{
+			URL:    "",
+			APIKey: "",
+		},
 	}
 }
 

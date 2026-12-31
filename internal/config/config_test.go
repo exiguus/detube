@@ -18,7 +18,7 @@ func clearEnv(t *testing.T) {
 		"DETUBE_MIN_DURATION_SECONDS", "DETUBE_MAX_KEEP_PER_CHANNEL",
 		"DETUBE_MAX_CHANNELS_PER_RUN", "DETUBE_CHANNEL_DELAY_SECONDS",
 		"DETUBE_MAX_TOTAL_SIZE_GB", "DETUBE_TELEGRAM_NEWEST",
-		"TELEGRAM_TOKEN", "TELEGRAM_CHAT_ID",
+		"TELEGRAM_TOKEN", "TELEGRAM_CHAT_ID", "MINIFLUX_URL", "MINIFLUX_API_KEY",
 		"PORT", "RATE_LIMIT_RPS", "RATE_LIMIT_BURST", "WEB_BASE_URL", "TRUSTED_PROXIES",
 	} {
 		t.Setenv(key, "")
@@ -224,6 +224,42 @@ func TestValidateNotify(t *testing.T) {
 	cfg.Web.BaseURL = "not-a-url"
 	if err := cfg.Validate(config.CommandNotify); err == nil {
 		t.Error("bad base url accepted for notify")
+	}
+}
+
+func TestMinifluxConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("MINIFLUX_URL", "https://miniflux.example.com")
+	t.Setenv("MINIFLUX_API_KEY", "test-key")
+	cfg := config.Load()
+	if cfg.Miniflux.URL != "https://miniflux.example.com" || cfg.Miniflux.APIKey != "test-key" {
+		t.Errorf("miniflux config = %+v", cfg.Miniflux)
+	}
+}
+
+func TestValidateImport(t *testing.T) {
+	clearEnv(t)
+	dir := t.TempDir()
+	cfg := config.Load()
+	cfg.Archive.URLFile = filepath.Join(dir, "new-urls.txt")
+	cfg.Miniflux.URL = "https://miniflux.example.com"
+	cfg.Miniflux.APIKey = "test-key"
+	if err := cfg.Validate(config.CommandImport); err != nil {
+		t.Errorf("valid import config with missing URL file rejected: %v", err)
+	}
+	cfg.Miniflux.APIKey = ""
+	if err := cfg.Validate(config.CommandImport); err == nil || !strings.Contains(err.Error(), "MINIFLUX_API_KEY") {
+		t.Errorf("missing API key error = %v", err)
+	}
+	cfg.Miniflux.APIKey = "test-key"
+	cfg.Miniflux.URL = "ftp://miniflux.example.com"
+	if err := cfg.Validate(config.CommandImport); err == nil || !strings.Contains(err.Error(), "MINIFLUX_URL") {
+		t.Errorf("invalid Miniflux URL error = %v", err)
+	}
+	cfg.Miniflux.URL = "https://miniflux.example.com"
+	cfg.Archive.URLFile = dir
+	if err := cfg.Validate(config.CommandImport); err == nil || !strings.Contains(err.Error(), "DETUBE_URL_FILE") {
+		t.Errorf("directory URL file error = %v", err)
 	}
 }
 

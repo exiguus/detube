@@ -13,6 +13,39 @@ tracking, no recommendations, no account. The owner decides what gets
 archived by editing one file; detube downloads it with yt-dlp and serves it
 from their own server.
 
+## 2026-12-31 — Miniflux feed import (task round, 6/6)
+
+`detube import` now reads Miniflux `GET /v1/feeds` using the owner-provided
+`MINIFLUX_URL` and `MINIFLUX_API_KEY` settings. The API key travels only in
+`X-Auth-Token`; redirects are refused and connection-error details (URL,
+hostname, IP and port) are suppressed. One usable YouTube URL is considered per feed, preferring
+`site_url` and falling back to `feed_url`, with YouTube `videos.xml` endpoints
+converted to channel, user or playlist pages.
+
+Each import adds at most **10 new URLs**. Canonical deduplication happens before
+the cap and covers host/scheme/handle variants, channel root versus `/videos`,
+known tracking parameters, and watch/youtu.be/shorts forms with the same video
+ID and playlist context. Playlist IDs are preserved, playlist-page start times
+are removed, and playlist pages remain distinct from video+playlist requests.
+Deferred URLs remain eligible for the next run. Existing content is preserved,
+new URLs are cleaned and written atomically, and no-op imports do not rewrite
+the file. Import never invokes yt-dlp, archive or sitegen and
+leaves `archive-status.md` untouched.
+
+`make import` and the new `scripts/miniflux-import.sh` share the optional daily
+22:00 cron job's `flock` lock. The docs call out cleartext HTTP token risk and the need to
+avoid independent concurrent direct imports. Automatic entry-triggered archive
+runs remain roadmap work.
+
+Verification passed with `make all`, fake-Miniflux HTTP/CLI tests covering
+authentication, redirects, sanitized errors, feed conversion, canonical
+deduplication and a 10+2 repeat-import sequence, plus `bash -n` for the wrapper.
+An independent read-only review found no regressions; its canonicalization,
+playlist-context and error-sanitizing findings were addressed and retested. The
+final local Docker image rebuild passed, as did offline entrypoint/CMD, help and
+import-validation checks. No live Miniflux or YouTube request was made, and the
+real `.env` and data directory were not changed.
+
 ## 2026-12-31 — Channel About placement (owner review)
 
 The channel About description now renders at the bottom of the content, after
@@ -328,6 +361,7 @@ playback; thumbnails are now served as **webp**.
 
 ## Roadmap (not built yet)
 
-- **Miniflux integration**: new items in a Miniflux feed trigger an archive
-  update for the channel; Miniflux YouTube subscriptions feed the channel
-  URL list.
+- **Miniflux entry automation**: new items in a Miniflux feed could trigger an
+  archive update automatically. Feed-subscription import is implemented via
+  `detube import`; automatic entry-triggered runs are deliberately not built
+  yet.

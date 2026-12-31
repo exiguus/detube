@@ -1,4 +1,5 @@
-.PHONY: all lint test fuzz build docker secrets-scan run data-dir docker-run docker-run-direct archive sitegen pipeline notify
+.PHONY: all lint test fuzz build docker secrets-scan run data-dir docker-run docker-run-direct
+.PHONY: archive sitegen pipeline notify import
 
 # Default: run lint, tests, secret scan and build
 all: lint test secrets-scan build
@@ -66,6 +67,10 @@ pipeline:
 
 notify:
 	docker compose run --rm --no-deps detube notify
+
+# Use the host wrapper so manual and cron imports share the same flock.
+import:
+	./scripts/miniflux-import.sh
 
 # Run the locally-built binary (builds it first if needed)
 run: build

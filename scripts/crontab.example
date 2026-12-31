@@ -15,3 +15,7 @@
 # Telegram digest of the newest videos, daily at 18:00 (requires
 # TELEGRAM_TOKEN and TELEGRAM_CHAT_ID in .env).
 0 18 * * * /opt/detube/scripts/daily-notify.sh >> /tmp/detube-notify.log 2>&1
+
+# Optional Miniflux import (up to 10 new YouTube URLs per run), daily at 22:00.
+# Requires MINIFLUX_URL and MINIFLUX_API_KEY in .env. Uncomment to enable.
+# 0 22 * * * /opt/detube/scripts/miniflux-import.sh >> /tmp/detube-miniflux.log 2>&1

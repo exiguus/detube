@@ -46,10 +46,11 @@ const (
 // Config holds the whole application configuration, loaded from the
 // environment (see .env.example for the full reference).
 type Config struct {
-	DataDir string
-	Web     WebConfig
-	Archive ArchiveConfig
-	Notify  NotifyConfig
+	DataDir  string
+	Web      WebConfig
+	Archive  ArchiveConfig
+	Notify   NotifyConfig
+	Miniflux MinifluxConfig
 }
 
 // WebConfig configures the HTTP server.
@@ -111,6 +112,14 @@ type NotifyConfig struct {
 	NewestN int
 }
 
+// MinifluxConfig configures the optional Miniflux feed import.
+type MinifluxConfig struct {
+	// URL is the Miniflux base URL (MINIFLUX_URL).
+	URL string
+	// APIKey is the Miniflux API token (MINIFLUX_API_KEY).
+	APIKey string
+}
+
 // Configured reports whether Telegram notifications can be sent (both token
 // and chat ID are set).
 func (n NotifyConfig) Configured() bool {
@@ -139,6 +148,10 @@ func Load() Config {
 			Token:   os.Getenv("TELEGRAM_TOKEN"),
 			ChatID:  os.Getenv("TELEGRAM_CHAT_ID"),
 			NewestN: getInt("DETUBE_TELEGRAM_NEWEST", defaultTelegramNewest),
+		},
+		Miniflux: MinifluxConfig{
+			URL:    os.Getenv("MINIFLUX_URL"),
+			APIKey: os.Getenv("MINIFLUX_API_KEY"),
 		},
 	}
 	// Proxy parse problems are reported by Validate (serve) and

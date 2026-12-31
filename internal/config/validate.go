@@ -17,6 +17,7 @@ const (
 	CommandSitegen = "sitegen"
 	CommandRun     = "run"
 	CommandNotify  = "notify"
+	CommandImport  = "import"
 )
 
 // minPort and maxPort bound the valid PORT range.
@@ -42,6 +43,8 @@ func (c Config) Validate(command string) error {
 		errs = append(errs, validateBaseURL(c.Web.BaseURL))
 	case CommandNotify:
 		errs = append(errs, c.validateNotify()...)
+	case CommandImport:
+		errs = append(errs, c.validateImport()...)
 	default:
 		return nil
 	}
@@ -94,6 +97,59 @@ func (c Config) validateNotify() []error {
 	}
 	errs = append(errs, validateBaseURL(c.Web.BaseURL))
 	return errs
+}
+
+// validateImport checks the Miniflux credentials and the optional URL file
+// used by the import command. A missing URL file is valid so the first import
+// can create it; an existing directory or other stat failure is not.
+func (c Config) validateImport() []error {
+	var errs []error
+	if strings.TrimSpace(c.Miniflux.URL) == "" {
+		errs = append(errs, fmt.Errorf("MINIFLUX_URL is required for the %q command: set it in .env", CommandImport))
+	} else if err := validateMinifluxURL(c.Miniflux.URL); err != nil {
+		errs = append(errs, err)
+	}
+	if strings.TrimSpace(c.Miniflux.APIKey) == "" {
+		errs = append(
+			errs,
+			fmt.Errorf("MINIFLUX_API_KEY is required for the %q command: set it in .env", CommandImport),
+		)
+	}
+	if err := validateImportURLFile(c.Archive.URLFile); err != nil {
+		errs = append(errs, err)
+	}
+	return errs
+}
+
+// validateMinifluxURL checks the API base without echoing its value, which
+// may identify a private Miniflux instance or contain user information.
+func validateMinifluxURL(rawURL string) error {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" || parsed.User != nil ||
+		(parsed.Scheme != "http" && parsed.Scheme != "https") ||
+		parsed.RawQuery != "" || parsed.Fragment != "" {
+		return errors.New("MINIFLUX_URL must be an absolute http(s) base URL without query or fragment")
+	}
+	return nil
+}
+
+// validateImportURLFile allows a missing file but rejects an existing
+// directory or a path that cannot be inspected.
+func validateImportURLFile(path string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("DETUBE_URL_FILE must not be empty for the import command")
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("DETUBE_URL_FILE %q: %w", path, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("DETUBE_URL_FILE %q is a directory", path)
+	}
+	return nil
 }
 
 // validateBaseURL checks that the public base URL is an absolute http(s)

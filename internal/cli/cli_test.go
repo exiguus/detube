@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +89,8 @@ func setupEnv(t *testing.T, urlsContent string) string {
 	t.Setenv("TELEGRAM_TOKEN", "")
 	t.Setenv("TELEGRAM_CHAT_ID", "")
 	t.Setenv("DETUBE_TELEGRAM_NEWEST", "")
+	t.Setenv("MINIFLUX_URL", "")
+	t.Setenv("MINIFLUX_API_KEY", "")
 	if urlsContent != "" {
 		if err := os.WriteFile(filepath.Join(dataDir, "urls.txt"), []byte(urlsContent), 0o644); err != nil {
 			t.Fatalf("write urls: %v", err)
@@ -211,5 +215,59 @@ func TestArchiveSizeCapAboveWithoutTelegram(t *testing.T) {
 	t.Setenv("DETUBE_MAX_TOTAL_SIZE_GB", "0.000000001")
 	if code := cli.Main([]string{"archive"}); code != 0 {
 		t.Errorf("archive exit code = %d, want 0 (size warning must not fail the run)", code)
+	}
+}
+
+func TestImportRequiresCredentials(t *testing.T) {
+	dataDir := setupEnv(t, "")
+	if code := cli.Main([]string{"import"}); code != 1 {
+		t.Errorf("import exit code = %d, want 1 without Miniflux credentials", code)
+	}
+	status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
+	if err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	for _, key := range []string{"MINIFLUX_URL", "MINIFLUX_API_KEY"} {
+		if !strings.Contains(string(status), key) {
+			t.Errorf("status should record missing %s: %s", key, status)
+		}
+	}
+}
+
+func TestImportCommand(t *testing.T) {
+	dataDir := setupEnv(t, "# existing\n")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v1/feeds" {
+			t.Errorf("request path = %q, want /v1/feeds", request.URL.Path)
+		}
+		if request.Header.Get("X-Auth-Token") != "test-key" {
+			t.Error("Miniflux API token header missing or incorrect")
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		responseBody := `[{"feed_url":"","site_url":"https://www.youtube.com/@newchannel"}]`
+		if _, err := writer.Write([]byte(responseBody)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("MINIFLUX_URL", server.URL)
+	t.Setenv("MINIFLUX_API_KEY", "test-key")
+	if code := cli.Main([]string{"import"}); code != 0 {
+		t.Fatalf("import exit code = %d, want 0", code)
+	}
+	content, err := os.ReadFile(filepath.Join(dataDir, "urls.txt"))
+	if err != nil {
+		t.Fatalf("read imported URLs: %v", err)
+	}
+	if !strings.HasPrefix(string(content), "# existing\n") ||
+		!strings.Contains(string(content), "https://www.youtube.com/@newchannel\n") {
+		t.Errorf("imported URL file = %s", content)
+	}
+	status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
+	if err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	if !strings.Contains(string(status), "ok: true") {
+		t.Errorf("import status not ok: %s", status)
 	}
 }
