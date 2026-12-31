@@ -213,7 +213,7 @@ func (a *Archiver) processChannel(ctx context.Context, entry urls.Entry, report 
 		a.logError(ctx, "channel listing without channel id", slog.String("url", entry.URL))
 		return nil
 	}
-	if uerr := a.upsertChannel(entry, listing, channelID); uerr != nil {
+	if uerr := a.upsertChannel(ctx, entry, listing, channelID); uerr != nil {
 		return uerr
 	}
 	if derr := a.runner.DownloadChannel(ctx, entry.ArchiveURL, a.cfg.MaxVideos); derr != nil {
@@ -247,15 +247,24 @@ func (a *Archiver) processOther(ctx context.Context, entry urls.Entry, report *R
 
 // upsertChannel creates or updates the channel metadata from a listing.
 // FirstSeen is preserved once set; LastArchivedAt is refreshed on every
-// successful processing.
-func (a *Archiver) upsertChannel(entry urls.Entry, listing *ytdlp.PlaylistJSON, channelID string) error {
+// successful processing. Avatar failures are non-fatal and preserve any
+// previously archived avatar.
+func (a *Archiver) upsertChannel(
+	ctx context.Context,
+	entry urls.Entry,
+	listing *ytdlp.PlaylistJSON,
+	channelID string,
+) error {
 	existing, _, err := a.store.LoadChannel(channelID)
 	if err != nil {
 		return fmt.Errorf("load channel %s: %w", channelID, err)
 	}
 	now := a.now().UTC().Format(time.RFC3339)
 	name := listing.ChannelName()
+	description := listing.Description
 	webpageURL := listing.ChannelURL
+	avatarURL := ""
+	avatarFile := ""
 	if webpageURL == "" {
 		webpageURL = listing.WebpageURL
 	}
@@ -264,20 +273,38 @@ func (a *Archiver) upsertChannel(entry urls.Entry, listing *ytdlp.PlaylistJSON, 
 	if existing != nil {
 		firstSeen = existing.FirstSeen
 		videoCount = existing.VideoCount
+		avatarURL = existing.AvatarURL
+		avatarFile = existing.AvatarFile
 		if name == "" {
 			name = existing.Name
 		}
+		if description == "" {
+			description = existing.Description
+		}
 		if webpageURL == "" {
 			webpageURL = existing.WebpageURL
+		}
+	}
+	if listedAvatar := listing.AvatarURL(); listedAvatar != "" {
+		file, aerr := a.archiveAvatar(ctx, channelID, listedAvatar, existing)
+		if aerr != nil {
+			a.logWarn(ctx, "channel avatar download failed",
+				slog.String("channel", channelID), slog.Any("err", aerr))
+		} else {
+			avatarURL = listedAvatar
+			avatarFile = file
 		}
 	}
 	channel := &model.Channel{
 		Type:           model.TypeChannel,
 		ID:             channelID,
 		Name:           name,
+		Description:    description,
 		URL:            entry.URL,
 		WebpageURL:     webpageURL,
 		VideosTabURL:   entry.ArchiveURL,
+		AvatarURL:      avatarURL,
+		AvatarFile:     avatarFile,
 		VideoCount:     videoCount,
 		FirstSeen:      firstSeen,
 		LastArchivedAt: now,

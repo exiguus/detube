@@ -27,9 +27,10 @@ type indexPage struct {
 // all other videos listed and linked.
 type channelPage struct {
 	pageBase
-	Channel channelRow
-	Newest  *videoRow
-	Videos  []videoRow
+	Channel     channelRow
+	Description template.HTML
+	Newest      *videoRow
+	Videos      []videoRow
 }
 
 // videoPage is one video page with the player and the metadata.
@@ -101,7 +102,10 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 <p class="muted">{{ .VideoCount }} videos · {{ len .Channels }} channels</p>
 <h2>Channels</h2>
 {{ if .Channels }}<ul class="channels">
-{{ range .Channels }}<li><a href="{{ .File }}">{{ .Name }}</a> <span class="muted">{{ .VideoCount }} videos{{ if .LastArchivedAt }} · archived {{ .LastArchivedAt }}{{ end }}</span>{{ if .WebpageURL }} <a class="ext" href="{{ .WebpageURL }}" rel="noopener">original</a>{{ end }}</li>
+{{ range .Channels }}<li>
+{{ if .Avatar }}<img class="channel-avatar" src="{{ .Avatar }}" alt="" width="48" height="48" loading="lazy">{{ end }}
+<span class="channel-summary"><a href="{{ .File }}">{{ .Name }}</a><br><span class="muted">{{ .VideoCount }} videos{{ if .LastArchivedAt }} · archived {{ .LastArchivedAt }}{{ end }}</span></span>
+{{ if .WebpageURL }}<a class="ext" href="{{ .WebpageURL }}" rel="noopener">original</a>{{ end }}</li>
 {{ end }}</ul>{{ else }}<p>No channels yet. Add channel URLs to <code>urls.txt</code> and run <code>detube run</code>.</p>{{ end }}
 <h2>Newest videos</h2>
 {{ if .Newest }}<div class="grid">
@@ -112,8 +116,13 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 {{ end }}</div>{{ else }}<p class="muted">No videos archived yet.</p>{{ end }}
 {{ template "foot" . }}{{ end }}
 {{ define "channel" }}{{ template "head" . }}
-<h1>{{ .Channel.Name }}</h1>
-<p class="muted">{{ .Channel.VideoCount }} videos{{ if .Channel.LastArchivedAt }} · last archived {{ .Channel.LastArchivedAt }}{{ end }}{{ if .Channel.WebpageURL }} · <a href="{{ .Channel.WebpageURL }}" rel="noopener">original channel</a>{{ end }}</p>
+<div class="channel-header">
+{{ if .Channel.Avatar }}<img class="channel-avatar channel-avatar-large" src="{{ .Channel.Avatar }}" alt="" width="128" height="128">{{ end }}
+<div><h1>{{ .Channel.Name }}</h1>
+<p class="muted">{{ .Channel.VideoCount }} videos{{ if .Channel.LastArchivedAt }} · last archived {{ .Channel.LastArchivedAt }}{{ end }}{{ if .Channel.WebpageURL }} · <a href="{{ .Channel.WebpageURL }}" rel="noopener">original channel</a>{{ end }}</p></div>
+</div>
+{{ if .Description }}<h2>About</h2>
+<div class="description">{{ .Description }}</div>{{ end }}
 {{ if .Newest }}<h2>Latest video</h2>
 {{ template "player" .Newest }}
 <h2>All videos</h2>
@@ -179,6 +188,15 @@ h2 {
 .muted { color: var(--muted); font-size: 0.875rem; }
 ul.channels, ul.videos { list-style: none; padding: 0; margin: 0; }
 ul.channels li, ul.videos li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+ul.channels li { display: flex; align-items: center; gap: 0.75rem; }
+.channel-summary { flex: 1; min-width: 0; }
+.channel-avatar {
+  width: 3rem; height: 3rem; flex: none; object-fit: cover;
+  border-radius: 50%; background: var(--card); border: 1px solid var(--border);
+}
+.channel-header { display: flex; align-items: center; gap: 1rem; margin: 1.5rem 0 0.5rem; }
+.channel-header h1 { margin: 0 0 0.25rem; }
+.channel-avatar-large { width: 8rem; height: 8rem; }
 ul.videos li .when { display: inline-block; min-width: 6.5rem; }
 .grid {
   display: grid; gap: 1rem;

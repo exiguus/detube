@@ -13,6 +13,42 @@ tracking, no recommendations, no account. The owner decides what gets
 archived by editing one file; detube downloads it with yt-dlp and serves it
 from their own server.
 
+## 2026-12-31 — Channel profiles on the website (task round, 2/6)
+
+A metadata-only live probe verified that flat channel listings include the
+channel `description` and a `thumbnails` array. That array mixes wide channel
+banners with square avatars, so the parser now selects an avatar explicitly:
+the smallest square image at least 256px wide wins, with the uncropped avatar
+as fallback; banners are never selected. Channel frontmatter gains
+`description`, `avatar_url` and `avatar_file`.
+
+Avatar downloads are bounded (30s timeout, 8 MiB cap), validated from the
+actual image bytes rather than trusting the response header, written
+atomically, and skipped when the URL and local file are unchanged. Failures
+are logged but never fail the archive run. No URL is recorded unless its file
+was archived, and an earlier avatar is preserved. Replacement cleanup only
+touches files named `avatar.*` in the same channel directory.
+Sitegen converts avatars to WebP (max 256px) into `site/avatars/`; landing
+rows and channel headers show them, and channel pages safe-render the full
+description with linkified URLs. Existing channels gain this information on
+their next successful archive run.
+
+Verification covered two isolated archive → sitegen → serve pipelines and a
+real yt3.googleusercontent.com fetch: a 900×900 JPEG (57 KiB) became a
+256×256 WebP (4.7 KiB). Unchanged avatars were not re-fetched, banners and
+uncropped decoys were not requested, raw HTML was omitted from descriptions,
+and media Range requests still returned 206.
+
+The broad `data/` gitignore rule also hid `internal/sitegen/testdata/data`,
+including the golden test's required inputs. A narrow exception now tracks
+those source fixtures (and the new avatar fixture) while runtime `data/`
+remains ignored.
+
+Repeated stress runs exposed transient `ETXTBSY` errors when executing
+just-written fake yt-dlp scripts under `/tmp`. The archiver test helper now
+warms up each script and retries only that execution error; production runner
+code is unchanged and 30 consecutive archiver-package runs pass.
+
 ## 2026-12-31 — Bandwidth limit default (task round, 1/6)
 
 `--limit-rate 15M` (~120 Mbit/s, cheap-DSL class) is now an active default
@@ -178,17 +214,18 @@ playback; thumbnails are now served as **webp**.
 
 ## 2026-12-31 — Site and serving
 
-- Landing page: all channels + the 5 newest videos (by upload date).
-- Channel page: newest video with inline `<video>` preview, all other
-  channel-section videos listed and linked.
+- Landing page: all channels with avatars + the 5 newest videos (by upload date).
+- Channel page: avatar, safe-rendered description, newest video with inline
+  `<video>` preview, all other channel-section videos listed and linked.
 - Video page: player + metadata + description (goldmark safe mode).
 - Other page: last downloaded video (by download timestamp) as preview +
   all previously downloaded videos listed.
 - Videos are **not copied into the site**: the Go server serves `/media/`
   from the data directory (Range requests for seeking; explicit
   Content-Type table because slim images may lack `/etc/mime.types`).
-  Thumbnails are converted to WebP (max 640px) into `site/thumbs/`;
-  sources are never modified.
+  Thumbnails are converted to WebP (max 640px) into `site/thumbs/` and
+  channel avatars to WebP (max 256px) into `site/avatars/`; sources are never
+  modified by sitegen.
 - All links are site-absolute; the site is served from the server root.
   Every page carries `noindex, nofollow, noarchive`; `robots.txt` forbids
   all crawlers — the archive is private.
@@ -200,5 +237,3 @@ playback; thumbnails are now served as **webp**.
 - **Miniflux integration**: new items in a Miniflux feed trigger an archive
   update for the channel; Miniflux YouTube subscriptions feed the channel
   URL list.
-- Channel avatars on channel pages (yt-dlp channel listings include avatar
-  thumbnails).

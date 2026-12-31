@@ -23,6 +23,8 @@ type siteData struct {
 type channelRow struct {
 	ID             string
 	Name           string
+	Description    string
+	Avatar         string
 	File           string
 	URL            string
 	WebpageURL     string
@@ -78,9 +80,12 @@ func newSiteData(channels []*model.Channel, docs []storage.VideoDoc, generated s
 				Type:           model.TypeChannel,
 				ID:             video.ChannelID,
 				Name:           video.Channel,
+				Description:    "",
 				URL:            "",
 				WebpageURL:     "",
 				VideosTabURL:   "",
+				AvatarURL:      "",
+				AvatarFile:     "",
 				VideoCount:     0,
 				FirstSeen:      "",
 				LastArchivedAt: "",
@@ -99,6 +104,8 @@ func newSiteData(channels []*model.Channel, docs []storage.VideoDoc, generated s
 		rows = append(rows, channelRow{
 			ID:             channel.ID,
 			Name:           name,
+			Description:    channel.Description,
+			Avatar:         "",
 			File:           file,
 			URL:            channel.URL,
 			WebpageURL:     channel.WebpageURL,

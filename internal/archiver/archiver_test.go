@@ -1,11 +1,18 @@
 package archiver_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,7 +49,13 @@ esac
 
 if [ "$dump" = "1" ]; then
   cat <<'JSON'
-{"id": "UCfake", "channel": "Fake Channel", "channel_id": "UCfake", "channel_url": "https://www.youtube.com/channel/UCfake", "uploader": "Fake Channel", "uploader_id": "@fake", "webpage_url": "https://www.youtube.com/@fake/videos", "_type": "playlist", "entries": [{"id": "vid1", "title": "Video 1", "url": "https://www.youtube.com/watch?v=vid1", "duration": 61}, {"id": "vid2", "title": "Video 2", "url": "https://www.youtube.com/watch?v=vid2", "duration": 122}]}
+{"id": "UCfake", "channel": "Fake Channel", "channel_id": "UCfake", "channel_url": "https://www.youtube.com/channel/UCfake", "uploader": "Fake Channel", "uploader_id": "@fake", "webpage_url": "https://www.youtube.com/@fake/videos",
+"description": "Fake channel description.",
+"thumbnails": [
+  {"url": "https://img.example/banner.jpg", "id": "banner_uncropped", "width": 2120, "height": 351, "preference": -5},
+  {"url": "__AVATAR_URL__", "id": "7", "width": 900, "height": 900, "preference": 0}
+],
+"_type": "playlist", "entries": [{"id": "vid1", "title": "Video 1", "url": "https://www.youtube.com/watch?v=vid1", "duration": 61}, {"id": "vid2", "title": "Video 2", "url": "https://www.youtube.com/watch?v=vid2", "duration": 122}]}
 JSON
   exit 0
 fi
@@ -100,7 +113,35 @@ func writeSynced(path, content string) error {
 		_ = file.Close()
 		return serr
 	}
-	return file.Close()
+	if cerr := file.Close(); cerr != nil {
+		return cerr
+	}
+	return waitForExecutable(path)
+}
+
+const (
+	execAttempts   = 50
+	execRetryDelay = 10 * time.Millisecond
+)
+
+// waitForExecutable works around transient ETXTBSY errors on filesystems
+// that briefly keep a just-written script busy. The warm-up listing exits
+// before creating media, and retries only the specific execution error.
+func waitForExecutable(path string) error {
+	var err error
+	for range execAttempts {
+		cmd := exec.Command(path, "--dump-single-json", "https://www.youtube.com/@fake")
+		cmd.Dir = filepath.Dir(path)
+		err = cmd.Run()
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, syscall.ETXTBSY) {
+			return err
+		}
+		time.Sleep(execRetryDelay)
+	}
+	return err
 }
 
 // setup creates a temp data directory with the given URLs file content and
@@ -108,10 +149,21 @@ func writeSynced(path, content string) error {
 // pruning are disabled by default; tests enable them explicitly.
 func setup(t *testing.T, urlsContent string) (config.ArchiveConfig, *storage.Store, string) {
 	t.Helper()
+	return setupWithAvatar(t, urlsContent, "")
+}
+
+// setupWithAvatar is setup with an avatar URL injected into the fake listing.
+func setupWithAvatar(
+	t *testing.T,
+	urlsContent string,
+	avatarURL string,
+) (config.ArchiveConfig, *storage.Store, string) {
+	t.Helper()
 	dataDir := t.TempDir()
 	binDir := t.TempDir()
 	bin := filepath.Join(binDir, "yt-dlp")
-	if err := writeSynced(bin, fakeScript); err != nil {
+	script := strings.ReplaceAll(fakeScript, "__AVATAR_URL__", avatarURL)
+	if err := writeSynced(bin, script); err != nil {
 		t.Fatalf("write fake binary: %v", err)
 	}
 	urlsFile := filepath.Join(dataDir, "urls.txt")
@@ -195,6 +247,9 @@ func TestArchiveChannelMetadata(t *testing.T) {
 	if channel.Name != "Fake Channel" {
 		t.Errorf("channel name = %q", channel.Name)
 	}
+	if channel.Description != "Fake channel description." {
+		t.Errorf("channel description = %q", channel.Description)
+	}
 	if channel.URL != "https://www.youtube.com/@fake" {
 		t.Errorf("channel url = %q", channel.URL)
 	}
@@ -206,6 +261,101 @@ func TestArchiveChannelMetadata(t *testing.T) {
 	}
 	if channel.FirstSeen != "2026-12-31T12:00:00Z" {
 		t.Errorf("first seen = %q", channel.FirstSeen)
+	}
+}
+
+const tinyAvatarPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+func TestArchiveChannelAvatar(t *testing.T) {
+	t.Parallel()
+	png, err := base64.StdEncoding.DecodeString(tinyAvatarPNG)
+	if err != nil {
+		t.Fatalf("decode avatar: %v", err)
+	}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(png)
+	}))
+	defer server.Close()
+	avatarURL := server.URL + "/avatar.png"
+	cfg, store, dataDir := setupWithAvatar(t, goodURLs, avatarURL)
+	runner := archiver.NewWithClock(cfg, store, nil, fixedNow)
+	report, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("archive run: %v", err)
+	}
+	if report.FailedURLs != 0 {
+		t.Fatalf("failed URLs = %d, want 0", report.FailedURLs)
+	}
+	channel, _, err := store.LoadChannel("UCfake")
+	if err != nil {
+		t.Fatalf("load channel: %v", err)
+	}
+	if channel == nil || channel.AvatarURL != avatarURL {
+		t.Fatalf("channel avatar URL = %+v, want %q", channel, avatarURL)
+	}
+	const wantFile = "media/channels/UCfake/avatar.png"
+	if channel.AvatarFile != wantFile {
+		t.Errorf("avatar file = %q, want %q", channel.AvatarFile, wantFile)
+	}
+	data, err := os.ReadFile(filepath.Join(dataDir, filepath.FromSlash(wantFile)))
+	if err != nil {
+		t.Fatalf("read avatar: %v", err)
+	}
+	if !bytes.Equal(data, png) {
+		t.Error("archived avatar differs from served image")
+	}
+	if _, rerr := runner.Run(context.Background()); rerr != nil {
+		t.Fatalf("second archive run: %v", rerr)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("avatar requests after two runs = %d, want 1", got)
+	}
+}
+
+func TestArchiveAvatarFailuresAreNotFatal(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		status      int
+	}{
+		{name: "HTTP error", contentType: "text/plain", body: "no", status: http.StatusBadGateway},
+		{name: "not an image", contentType: "text/plain", body: "not an image", status: http.StatusOK},
+		{name: "spoofed image header", contentType: "image/png", body: "not an image", status: http.StatusOK},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.Header().Set("Content-Type", test.contentType)
+				writer.WriteHeader(test.status)
+				_, _ = writer.Write([]byte(test.body))
+			}))
+			defer server.Close()
+			cfg, store, _ := setupWithAvatar(t, goodURLs, server.URL+"/avatar")
+			runner := archiver.NewWithClock(cfg, store, nil, fixedNow)
+			report, err := runner.Run(context.Background())
+			if err != nil {
+				t.Fatalf("archive run: %v", err)
+			}
+			if report.FailedURLs != 0 {
+				t.Errorf("failed URLs = %d, want 0", report.FailedURLs)
+			}
+			channel, _, err := store.LoadChannel("UCfake")
+			if err != nil {
+				t.Fatalf("load channel: %v", err)
+			}
+			if channel == nil || channel.AvatarFile != "" || channel.AvatarURL != "" {
+				t.Errorf("channel with failed avatar = %+v", channel)
+			}
+			if channel.Description != "Fake channel description." {
+				t.Errorf("description = %q", channel.Description)
+			}
+		})
 	}
 }
 

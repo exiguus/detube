@@ -7,6 +7,7 @@ package ytdlp
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -45,8 +46,20 @@ type PlaylistJSON struct {
 	UploaderID  string          `json:"uploader_id"`
 	WebpageURL  string          `json:"webpage_url"`
 	OriginalURL string          `json:"original_url"`
+	Description string          `json:"description"`
+	Thumbnails  []ThumbnailJSON `json:"thumbnails"`
 	Type        string          `json:"_type"`
 	Entries     []PlaylistEntry `json:"entries"`
+}
+
+// ThumbnailJSON is one image in a yt-dlp listing. Channel listings mix wide
+// banner images with square avatars, so all discriminating fields are kept.
+type ThumbnailJSON struct {
+	URL        string  `json:"url"`
+	ID         string  `json:"id"`
+	Width      int     `json:"width"`
+	Height     int     `json:"height"`
+	Preference float64 `json:"preference"`
 }
 
 // PlaylistEntry is one video entry of a flat-playlist listing.
@@ -95,6 +108,60 @@ func (p *PlaylistJSON) ChannelIDOr() string {
 		return p.ChannelID
 	}
 	return p.ID
+}
+
+// avatarTargetWidth is the smallest square avatar width that gives the site
+// enough resolution for its largest avatar display on high-DPI screens.
+// Keep it in sync with sitegen's maxAvatarDimension.
+const avatarTargetWidth = 256
+
+// AvatarURL returns the channel avatar, never a channel banner. A sized
+// square image is preferred, choosing the smallest one at least 256px wide
+// to avoid downloading an unnecessarily large original. The uncropped avatar
+// is the fallback when no large enough square image is advertised.
+func (p *PlaylistJSON) AvatarURL() string {
+	uncropped := ""
+	bestURL := ""
+	bestWidth := 0
+	for _, thumb := range p.Thumbnails {
+		if thumb.URL == "" {
+			continue
+		}
+		id := strings.ToLower(thumb.ID)
+		if strings.Contains(id, "banner") {
+			continue
+		}
+		if strings.Contains(id, "avatar") && uncropped == "" {
+			uncropped = thumb.URL
+		}
+		if thumb.Width <= 0 || thumb.Width != thumb.Height {
+			continue
+		}
+		if bestURL == "" || betterAvatarWidth(thumb.Width, bestWidth) {
+			bestURL = thumb.URL
+			bestWidth = thumb.Width
+		}
+	}
+	if bestWidth >= avatarTargetWidth {
+		return bestURL
+	}
+	if uncropped != "" {
+		return uncropped
+	}
+	return bestURL
+}
+
+// betterAvatarWidth reports whether candidate is a better avatar size than
+// current: sufficient sizes win, then the smallest sufficient size, then the
+// largest insufficient size.
+func betterAvatarWidth(candidate, current int) bool {
+	if candidate >= avatarTargetWidth && current < avatarTargetWidth {
+		return true
+	}
+	if candidate >= avatarTargetWidth {
+		return candidate < current
+	}
+	return candidate > current
 }
 
 // Name returns the best available channel name of a video info document.

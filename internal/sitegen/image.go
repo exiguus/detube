@@ -19,13 +19,11 @@ import (
 	"github.com/exiguus/detube/internal/storage"
 )
 
-// Thumbnails are displayed as video posters and landing page cards. This
-// file converts the source images yt-dlp downloaded to lossy WebP (via
-// deepteams/webp, pure Go) and downscales larger images to
-// maxThumbDimension pixels on the longest side, preserving aspect ratio.
-// Source files in the data directory are never modified. Undecodable data
-// is copied unchanged with its original extension so it never breaks
-// sitegen.
+// Video thumbnails and channel avatars are converted to lossy WebP (via
+// deepteams/webp, pure Go) and downscaled when larger than their display
+// limit, preserving aspect ratio. Source files in the data directory are
+// never modified. Undecodable data is copied unchanged with its original
+// extension so it never breaks sitegen.
 
 const (
 	// maxThumbDimension is the maximum width or height in pixels for
@@ -33,7 +31,12 @@ const (
 	// at ~15-24rem; 640px gives headroom for high-DPI screens.
 	maxThumbDimension = 640
 
-	// thumbWebPQuality is the lossy WebP encoding quality for thumbnails.
+	// maxAvatarDimension is the maximum width or height for channel avatars.
+	// The largest display is 8rem, so 256px covers high-DPI screens.
+	// Keep it in sync with ytdlp's avatarTargetWidth.
+	maxAvatarDimension = 256
+
+	// thumbWebPQuality is the lossy WebP encoding quality for images.
 	thumbWebPQuality = 80
 
 	// thumbWebPMethod is the WebP encoding effort (0-6).
@@ -46,41 +49,75 @@ const (
 // or with a missing source file are skipped.
 func (g *Generator) writeThumbs(videos []*model.Video) (map[string]string, error) {
 	thumbs := make(map[string]string)
-	target := filepath.Join(g.store.SiteDir(), thumbsDirName)
 	for _, video := range videos {
-		if video.ThumbnailFile == "" {
-			continue
-		}
-		source := filepath.Join(g.store.Root(), filepath.FromSlash(video.ThumbnailFile))
-		data, err := os.ReadFile(source)
+		path, err := g.writeImage(
+			video.ThumbnailFile, thumbsDirName, storage.SanitizeName(video.ID), maxThumbDimension,
+		)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return nil, fmt.Errorf("read thumbnail %s: %w", video.ThumbnailFile, err)
+			return nil, fmt.Errorf("write thumbnail for %s: %w", video.ID, err)
 		}
-		processed, converted := processImage(data)
-		name := storage.SanitizeName(video.ID) + filepath.Ext(video.ThumbnailFile)
-		if converted {
-			name = storage.SanitizeName(video.ID) + ".webp"
+		if path != "" {
+			thumbs[video.ID] = path
 		}
-		if merr := os.MkdirAll(target, dirPerm); merr != nil {
-			return nil, fmt.Errorf("create thumbs directory: %w", merr)
-		}
-		//nolint:gosec // The name is a sanitized video ID plus a fixed extension.
-		if werr := os.WriteFile(filepath.Join(target, name), processed, filePerm); werr != nil {
-			return nil, fmt.Errorf("write thumbnail %s: %w", name, werr)
-		}
-		thumbs[video.ID] = "/" + thumbsDirName + "/" + name
 	}
 	return thumbs, nil
 }
 
-// processImage decodes the source image, downscales it if either dimension
-// exceeds maxThumbDimension, and encodes the result as lossy WebP. The
+// writeAvatars converts channel avatars into the site below avatars/ and
+// returns a map of channel ID to site-absolute path. Channels without an
+// avatar or with a missing source file are skipped.
+func (g *Generator) writeAvatars(channels []*model.Channel) (map[string]string, error) {
+	avatars := make(map[string]string)
+	for _, channel := range channels {
+		path, err := g.writeImage(
+			channel.AvatarFile, avatarsDirName, storage.SanitizeName(channel.ID), maxAvatarDimension,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("write avatar for %s: %w", channel.ID, err)
+		}
+		if path != "" {
+			avatars[channel.ID] = path
+		}
+	}
+	return avatars, nil
+}
+
+// writeImage converts one source image and writes it below targetDir in the
+// site. baseName must already be sanitized. An empty source or missing file
+// returns an empty path without an error.
+func (g *Generator) writeImage(sourceFile, targetDir, baseName string, maxDimension int) (string, error) {
+	if sourceFile == "" {
+		return "", nil
+	}
+	source := filepath.Join(g.store.Root(), filepath.FromSlash(sourceFile))
+	data, err := os.ReadFile(source)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read image %s: %w", sourceFile, err)
+	}
+	processed, converted := processImageWithLimit(data, maxDimension)
+	name := baseName + filepath.Ext(sourceFile)
+	if converted {
+		name = baseName + ".webp"
+	}
+	target := filepath.Join(g.store.SiteDir(), targetDir)
+	if merr := os.MkdirAll(target, dirPerm); merr != nil {
+		return "", fmt.Errorf("create %s directory: %w", targetDir, merr)
+	}
+	//nolint:gosec // The directory is fixed and the base name is sanitized by the caller.
+	if werr := os.WriteFile(filepath.Join(target, name), processed, filePerm); werr != nil {
+		return "", fmt.Errorf("write image %s: %w", name, werr)
+	}
+	return "/" + targetDir + "/" + name, nil
+}
+
+// processImageWithLimit decodes the source image, downscales it if either
+// dimension exceeds maxDimension, and encodes the result as lossy WebP. The
 // second return value reports whether the conversion succeeded; undecodable
 // or unencodable data is returned unchanged with false.
-func processImage(data []byte) ([]byte, bool) {
+func processImageWithLimit(data []byte, maxDimension int) ([]byte, bool) {
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return data, false
@@ -89,14 +126,14 @@ func processImage(data []byte) ([]byte, bool) {
 	width, height := bounds.Dx(), bounds.Dy()
 
 	img := src
-	if width > maxThumbDimension || height > maxThumbDimension {
+	if width > maxDimension || height > maxDimension {
 		var newW, newH int
 		if width >= height {
-			newW = maxThumbDimension
-			newH = max(1, height*maxThumbDimension/width)
+			newW = maxDimension
+			newH = max(1, height*maxDimension/width)
 		} else {
-			newH = maxThumbDimension
-			newW = max(1, width*maxThumbDimension/height)
+			newH = maxDimension
+			newW = max(1, width*maxDimension/height)
 		}
 		dst := image.NewRGBA(image.Rect(0, 0, newW, newH))
 		draw.CatmullRom.Scale(dst, dst.Bounds(), src, bounds, draw.Over, nil)

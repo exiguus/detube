@@ -31,6 +31,15 @@ h2 {
 .muted { color: var(--muted); font-size: 0.875rem; }
 ul.channels, ul.videos { list-style: none; padding: 0; margin: 0; }
 ul.channels li, ul.videos li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+ul.channels li { display: flex; align-items: center; gap: 0.75rem; }
+.channel-summary { flex: 1; min-width: 0; }
+.channel-avatar {
+  width: 3rem; height: 3rem; flex: none; object-fit: cover;
+  border-radius: 50%; background: var(--card); border: 1px solid var(--border);
+}
+.channel-header { display: flex; align-items: center; gap: 1rem; margin: 1.5rem 0 0.5rem; }
+.channel-header h1 { margin: 0 0 0.25rem; }
+.channel-avatar-large { width: 8rem; height: 8rem; }
 ul.videos li .when { display: inline-block; min-width: 6.5rem; }
 .grid {
   display: grid; gap: 1rem;

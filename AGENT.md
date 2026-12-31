@@ -15,9 +15,10 @@ detube is a **personal YouTube archiver**. It should:
    data directory; media files (videos, thumbnails, subtitles) live below
    `media/`.
 3. Generate a static website from the markdown data: a landing page with all
-   channels and the 5 newest videos, one page per channel (newest video with
-   inline preview, all others listed and linked), one page per video, and an
-   "other" section page (last downloaded preview + all previous downloads).
+   channels and the 5 newest videos, one page per channel (avatar, description,
+   newest video with inline preview, all others listed and linked), one page
+   per video, and an "other" section page (last downloaded preview + all
+   previous downloads).
 4. Serve the website and the media files (`/media/`, Range requests for
    seeking) from a small Go HTTP server, so the archive can be watched in
    the browser without opening youtube.com.
@@ -75,8 +76,9 @@ All core packages are implemented, tested and lint-clean:
 - **`internal/archiver`**: archive run orchestration — ensures
   `yt-dlp.conf` exists, loads the URL file, re-queues videos whose media
   files went missing (self-heal via `archive.txt` rewrite), processes each
-  URL (channel: listing → channel metadata upsert → download → media dir
-  scan; other: download → media dir scan) with a pause between entries
+  URL (channel: listing → channel metadata upsert (name, description, avatar)
+  → download → media dir scan; other: download → media dir scan) with a pause
+  between entries
   (`DETUBE_CHANNEL_DELAY_SECONDS`) and a per-run channel cap
   (`DETUBE_MAX_CHANNELS_PER_RUN`, further channels are deferred), prunes
   channels over their keep limit (`DETUBE_MAX_KEEP_PER_CHANNEL`, oldest
@@ -94,9 +96,11 @@ All core packages are implemented, tested and lint-clean:
   goldmark safe-mode markdown) into `<data>/site/`: landing page, channel
   pages, video pages, other section page, shared CSS (dark theme), a
   robots.txt forbidding all crawlers, deterministically generated icons
-  (play-button triangle, `icon.go`), and thumbnails converted to lossy
-  WebP (max 640px, `image.go`; source files never modified). Channels with
-  videos but no metadata file get a synthesized page. All links are
+  (play-button triangle, `icon.go`), video thumbnails converted to lossy
+  WebP (max 640px) and channel avatars to WebP (max 256px) in `image.go`;
+  source files never modified). Channel pages show the stored name,
+  safe-rendered description and avatar; landing channel rows show avatars.
+  Channels with videos but no metadata file get a synthesized page. All links are
   site-absolute (`/...`): the site is served from the server root.
   Rebuilds the directory from scratch each run (stale pages disappear).
   Every page carries `noindex, nofollow, noarchive` meta tags, a generator
@@ -129,7 +133,7 @@ All core packages are implemented, tested and lint-clean:
 | `internal/archiver/` | Archive run orchestration, media dir scanning, metadata upserts, archive.txt self-heal, retention pruning, media size measurement. |
 | `internal/notify/` | Telegram sender + digest/size-warning logic and notify-state transitions. |
 | `internal/handler/` | HTTP handlers: health/status, static site serving, media serving, client IP extraction. |
-| `internal/sitegen/` | Static website generator (templates, data builders, thumbnail WebP conversion, generated icons). |
+| `internal/sitegen/` | Static website generator (templates, data builders, thumbnail/avatar WebP conversion, generated icons). |
 | `internal/storage/` | Markdown + YAML frontmatter persistence. |
 | `internal/model/` | Domain types stored as markdown frontmatter. |
 | `internal/ratelimit/` | Per-client rate limiter (web service). |
@@ -151,11 +155,12 @@ archive.txt                  yt-dlp download archive (downloaded video IDs)
 status.md                    outcome of the last executed command
 notify-state.md              notified video IDs + last digest/size-warning timestamps
 .cache/                      yt-dlp cache (incl. the EJS challenge solver script)
-channels/<channel_id>.md     one metadata file per archived channel
+channels/<channel_id>.md     channel name, description, avatar URL/file and counts
 videos/<video_id>.md         one metadata file per archived video (body = description)
 media/channels/<id>/<vid>.*  channel media: video, thumbnail, info.json, subtitles
+media/channels/<id>/avatar.* channel avatar source image
 media/other/<vid>.*          other-section media
-site/                        generated static website (incl. robots.txt, icons, thumbs/)
+site/                        generated static website (incl. robots.txt, icons, thumbs/, avatars/)
 corrupt/                     quarantined markdown files that failed to parse
 ```
 
@@ -364,8 +369,10 @@ Empty values never warn: they mean "use the default" by design.
 
 - All persistent metadata lives in **markdown files with YAML frontmatter**
   in the data directory — see the layout above. Media files (binaries)
-  live below `media/` and are never modified by detube (thumbnails are
-  converted into `site/thumbs/` at sitegen time, sources untouched).
+  live below `media/`. yt-dlp's source videos/thumbnails are never modified;
+  channel avatars are refreshed atomically when their source URL changes.
+  Sitegen converts thumbnails into `site/thumbs/` and avatars into
+  `site/avatars/`, leaving all source images untouched.
 - Writes must be idempotent/merging: re-running an archive updates existing
   files instead of duplicating them (verified by `TestArchiveIdempotent`).
 - **Corrupt-file resilience**: a markdown file whose frontmatter does not

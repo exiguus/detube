@@ -36,6 +36,7 @@ const (
 	videosDirName   = "videos"
 	otherDirName    = "other"
 	thumbsDirName   = "thumbs"
+	avatarsDirName  = "avatars"
 
 	// landingNewestLimit is the number of newest videos shown on the
 	// landing page.
@@ -99,6 +100,13 @@ func (g *Generator) Generate() error {
 		return err
 	}
 	data.thumbs = thumbs
+	avatars, err := g.writeAvatars(channels)
+	if err != nil {
+		return err
+	}
+	for index := range data.channels {
+		data.channels[index].Avatar = avatars[data.channels[index].ID]
+	}
 	if werr := g.writeAll(tmpl, data); werr != nil {
 		return werr
 	}
@@ -212,9 +220,10 @@ func (g *Generator) writeChannels(tmpl *template.Template, data *siteData) error
 				OGImage:   "",
 				OGURL:     "",
 			},
-			Channel: channel,
-			Newest:  nil,
-			Videos:  nil,
+			Channel:     channel,
+			Description: renderMarkdown(channel.Description),
+			Newest:      nil,
+			Videos:      nil,
 		}
 		if len(rows) > 0 {
 			first := rows[0]

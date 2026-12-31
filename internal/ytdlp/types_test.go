@@ -19,6 +19,12 @@ const playlistFixture = `{
 	"uploader_id": "@YouTube",
 	"webpage_url": "https://www.youtube.com/@YouTube/videos",
 	"original_url": "https://www.youtube.com/@YouTube/videos",
+	"description": "The official YouTube channel.",
+	"thumbnails": [
+		{"url": "https://img.example/banner.jpg", "id": "banner_uncropped", "width": 2120, "height": 351, "preference": -5},
+		{"url": "https://img.example/avatar-900.jpg", "id": "7", "width": 900, "height": 900, "preference": 0},
+		{"url": "https://img.example/avatar-original.jpg", "id": "avatar_uncropped", "preference": 1}
+	],
 	"_type": "playlist",
 	"entries": [
 		{"id": "89N5SRdfMGA", "title": "We asked Lilly", "url": "https://www.youtube.com/watch?v=89N5SRdfMGA", "duration": 1116, "live_status": "not_live", "availability": "public"},
@@ -59,6 +65,12 @@ func TestParsePlaylistJSON(t *testing.T) {
 	if listing.ChannelName() != "YouTube" {
 		t.Errorf("channel name = %q", listing.ChannelName())
 	}
+	if listing.Description != "The official YouTube channel." {
+		t.Errorf("description = %q", listing.Description)
+	}
+	if got := listing.AvatarURL(); got != "https://img.example/avatar-900.jpg" {
+		t.Errorf("avatar URL = %q", got)
+	}
 	if len(listing.Entries) != 2 {
 		t.Fatalf("entries = %d, want 2", len(listing.Entries))
 	}
@@ -79,6 +91,53 @@ func TestPlaylistFallbacks(t *testing.T) {
 	}
 	if listing.ChannelIDOr() != "UCx" {
 		t.Errorf("channel id fallback = %q", listing.ChannelIDOr())
+	}
+}
+
+func TestAvatarURLSelection(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		listing string
+		want    string
+	}{
+		{
+			name: "small square uses uncropped avatar",
+			listing: `{"thumbnails": [
+				{"url": "https://img.example/small.jpg", "width": 128, "height": 128},
+				{"url": "https://img.example/original.jpg", "id": "avatar_uncropped"}
+			]}`,
+			want: "https://img.example/original.jpg",
+		},
+		{
+			name: "smallest sufficient square wins",
+			listing: `{"thumbnails": [
+				{"url": "https://img.example/large.jpg", "width": 1024, "height": 1024},
+				{"url": "https://img.example/small.jpg", "width": 128, "height": 128},
+				{"url": "https://img.example/medium.jpg", "width": 512, "height": 512}
+			]}`,
+			want: "https://img.example/medium.jpg",
+		},
+		{
+			name: "banners are never avatars",
+			listing: `{"thumbnails": [
+				{"url": "https://img.example/banner.jpg", "width": 2120, "height": 351},
+				{"url": "https://img.example/banner-original.jpg", "id": "banner_uncropped"}
+			]}`,
+			want: "",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			listing, err := ytdlp.ParsePlaylistJSON([]byte(test.listing))
+			if err != nil {
+				t.Fatalf("parse playlist: %v", err)
+			}
+			if got := listing.AvatarURL(); got != test.want {
+				t.Errorf("AvatarURL() = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

@@ -2,6 +2,9 @@
 bin/
 data/
 data.backup-*/
+# Golden-test inputs are source fixtures, not runtime data.
+!internal/sitegen/testdata/data/
+!internal/sitegen/testdata/data/**
 
 # Secrets — never commit these.
 .env

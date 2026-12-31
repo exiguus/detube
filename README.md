@@ -16,15 +16,16 @@ rules) and [PLAYBOOK.md](PLAYBOOK.md) for the mission and decision log.
 ```text
 urls.txt (you edit)        archive (cron or manual)          sitegen        serve
 channel URLs        →      yt-dlp downloads newest    →      static HTML   HTTP server:
-video/playlist URLs →      videos + metadata markdown →      pages + thumbs  site at /
+video/playlist URLs →      videos + metadata markdown →      pages + images site at /
                                                                              media at /media/
 ```
 
 - **Channels**: add a channel URL to `urls.txt`; every archive run downloads
-  the channel's newest videos (default window: 10, `DETUBE_MAX_VIDEOS`).
-  Already archived videos are skipped via yt-dlp's download archive, so runs
-  are idempotent and the archive grows over time. Videos shorter than 10
-  minutes are skipped (`DETUBE_MIN_DURATION_SECONDS`).
+  the channel's newest videos (default window: 10, `DETUBE_MAX_VIDEOS`) and
+  refreshes the channel's name, description and avatar from the yt-dlp
+  listing. Already archived videos are skipped via yt-dlp's download archive,
+  so runs are idempotent and the archive grows over time. Videos shorter than
+  10 minutes are skipped (`DETUBE_MIN_DURATION_SECONDS`).
 - **Retention**: `DETUBE_MAX_KEEP_PER_CHANNEL` caps how many videos are kept
   per channel (default: off); the oldest are deleted automatically, and their
   IDs stay in the download archive so they are never re-downloaded.
@@ -33,11 +34,12 @@ video/playlist URLs →      videos + metadata markdown →      pages + thumbs 
   when configured.
 - **Other section**: add a single video or playlist URL to the same file;
   it is downloaded into the "other" section (playlists download fully).
-- **Website**: a landing page lists all channels and the 5 newest videos;
-  each channel gets a page (newest video with inline preview player, all
-  others listed and linked); each video gets a page with the player and
-  metadata; the other section shows the last downloaded video as preview
-  plus all previously downloaded videos.
+- **Website**: a landing page lists all channels with avatars and the 5
+  newest videos; each channel gets a page with its avatar, description,
+  newest video with inline preview player, and all others listed and linked;
+  each video gets a page with the player and metadata; the other section
+  shows the last downloaded video as preview plus all previously downloaded
+  videos.
 - **Playback**: videos are served by the Go server at `/media/` (Range
   requests supported, so seeking works) and play in the browser's HTML5
   player. The default yt-dlp configuration downloads h264/aac in mp4
@@ -180,11 +182,12 @@ data/
   status.md                    outcome of the last command
   notify-state.md              already-notified video IDs + last size warning
   .cache/                      yt-dlp cache (incl. the EJS challenge solver)
-  channels/<channel_id>.md     channel metadata (markdown + YAML frontmatter)
+  channels/<channel_id>.md     channel name, description, avatar and counts
   videos/<video_id>.md         video metadata, body = description
   media/channels/<id>/<vid>.*  channel videos, thumbnails, info.json, subs
+  media/channels/<id>/avatar.* channel avatar source image
   media/other/<vid>.*          other-section videos
-  site/                        generated static website
+  site/                        generated static website (thumbs/, avatars/)
   corrupt/                     quarantined unparseable markdown files
 ```
 
@@ -229,4 +232,3 @@ YouTube downloads are not part of the test suite.
 - **Miniflux integration**: new items in a Miniflux feed trigger an archive
   update for the channel; Miniflux YouTube subscriptions feed the channel
   list (next step, deliberately not built yet).
-- Channel avatars on the channel pages.

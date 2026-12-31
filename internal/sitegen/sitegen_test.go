@@ -3,10 +3,13 @@ package sitegen_test
 import (
 	"bytes"
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/exiguus/detube/internal/model"
 	"github.com/exiguus/detube/internal/sitegen"
+	"github.com/exiguus/detube/internal/storage"
 )
 
 func TestFormatDuration(t *testing.T) {
@@ -120,5 +123,34 @@ func TestProcessImage(t *testing.T) {
 	}
 	if !bytes.Equal(unchanged, garbage) {
 		t.Error("garbage was modified")
+	}
+}
+
+func TestGenerateSkipsMissingAvatar(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	store := storage.New(root)
+	channel := new(model.Channel)
+	channel.Type = model.TypeChannel
+	channel.ID = "UCmissing"
+	channel.Name = "Missing Avatar"
+	channel.AvatarFile = "media/channels/UCmissing/missing.png"
+	if err := store.SaveChannel(channel, "# Missing Avatar\n"); err != nil {
+		t.Fatalf("save channel: %v", err)
+	}
+	generator := sitegen.NewGenerator(store, nil, "https://detube.example")
+	if err := generator.Generate(); err != nil {
+		t.Fatalf("generate site: %v", err)
+	}
+	avatar := filepath.Join(root, "site", "avatars", "UCmissing.webp")
+	if _, err := os.Stat(avatar); !os.IsNotExist(err) {
+		t.Errorf("missing source produced an avatar: %v", err)
+	}
+	page, err := os.ReadFile(filepath.Join(root, "site", "channels", "UCmissing.html"))
+	if err != nil {
+		t.Fatalf("read channel page: %v", err)
+	}
+	if bytes.Contains(page, []byte("/avatars/")) {
+		t.Error("channel page links a missing avatar")
 	}
 }

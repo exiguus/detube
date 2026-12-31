@@ -22,7 +22,7 @@ func SortDownloaded(videos []*model.Video) {
 	sortDownloaded(videos)
 }
 
-// ProcessImage exports processImage for tests.
+// ProcessImage exports the thumbnail-limited image conversion for tests.
 func ProcessImage(data []byte) ([]byte, bool) {
-	return processImage(data)
+	return processImageWithLimit(data, maxThumbDimension)
 }

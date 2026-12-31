@@ -25,9 +25,12 @@ type Channel struct {
 	Type           string `json:"type"             yaml:"type"`
 	ID             string `json:"id"               yaml:"id"`
 	Name           string `json:"name"             yaml:"name"`
+	Description    string `json:"description"      yaml:"description"`
 	URL            string `json:"url"              yaml:"url"`
 	WebpageURL     string `json:"webpage_url"      yaml:"webpage_url"`
 	VideosTabURL   string `json:"videos_tab_url"   yaml:"videos_tab_url"`
+	AvatarURL      string `json:"avatar_url"       yaml:"avatar_url"`
+	AvatarFile     string `json:"avatar_file"      yaml:"avatar_file"`
 	VideoCount     int    `json:"video_count"      yaml:"video_count"`
 	FirstSeen      string `json:"first_seen"       yaml:"first_seen"`
 	LastArchivedAt string `json:"last_archived_at" yaml:"last_archived_at"`
