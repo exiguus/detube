@@ -11,3 +11,9 @@ func NewTailBuffer(limit int) *tailBuffer {
 const MaxStdoutBytes = maxStdoutBytes
 
 const MaxStderrTail = maxStderrTail
+
+const MaxPlaylistOwnerEntries = maxPlaylistOwnerEntries
+
+func SinglePlaylistChannel(listing *PlaylistJSON) (string, bool) {
+	return singlePlaylistChannel(listing)
+}

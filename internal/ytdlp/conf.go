@@ -1,5 +1,20 @@
 package ytdlp
 
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+
+	"github.com/exiguus/detube/internal/atomicfile"
+)
+
+const (
+	confDirPerm  = 0o755
+	confFilePerm = 0o644
+)
+
 // DefaultConf is the yt-dlp configuration file content written to
 // <data>/yt-dlp.conf when the file does not exist yet. The archiver passes
 // it via --config-locations together with --ignore-config; options the
@@ -79,3 +94,27 @@ const DefaultConf = `# yt-dlp configuration for detube.
 #--cookies cookies.txt
 #--cookies-from-browser chrome
 `
+
+// EnsureConf creates the user-editable yt-dlp config when it is missing.
+func EnsureConf(path string, logger *slog.Logger) error {
+	info, err := os.Stat(path)
+	if err == nil {
+		if info.IsDir() {
+			return fmt.Errorf("yt-dlp config %s is a directory", path)
+		}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat yt-dlp config %s: %w", path, err)
+	}
+	if mkdirErr := os.MkdirAll(filepath.Dir(path), confDirPerm); mkdirErr != nil {
+		return fmt.Errorf("create data dir: %w", mkdirErr)
+	}
+	if werr := atomicfile.WriteFile(path, []byte(DefaultConf), confFilePerm); werr != nil {
+		return fmt.Errorf("write default yt-dlp.conf: %w", werr)
+	}
+	if logger != nil {
+		logger.Info("wrote default yt-dlp.conf", slog.String("path", path))
+	}
+	return nil
+}

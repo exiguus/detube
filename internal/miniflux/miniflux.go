@@ -36,10 +36,15 @@ type Feed struct {
 // ImportResult describes one Miniflux import; Skipped counts feeds without a
 // usable YouTube URL plus candidates rejected by the URL-file append.
 type ImportResult struct {
-	Added    int
-	Deferred int
-	Skipped  int
+	Added      int
+	Deferred   int
+	Skipped    int
+	Resolved   int
+	Unresolved int
 }
+
+// PlaylistResolver returns the sole channel ID represented by a playlist.
+type PlaylistResolver func(ctx context.Context, playlistURL string) (channelID string, ok bool, err error)
 
 // Client reads feed subscriptions from one Miniflux instance.
 type Client struct {
@@ -95,7 +100,18 @@ func (c *Client) Feeds(ctx context.Context) ([]Feed, error) {
 // Import appends at most limit new YouTube URLs from the feeds to urlFile; it
 // does not start an archive run.
 func Import(ctx context.Context, client *Client, urlFile string, limit int) (ImportResult, error) {
-	result := ImportResult{Added: 0, Deferred: 0, Skipped: 0}
+	return ImportWithResolver(ctx, client, urlFile, limit, nil)
+}
+
+// ImportWithResolver additionally converts playlists with one verified channel.
+func ImportWithResolver(
+	ctx context.Context,
+	client *Client,
+	urlFile string,
+	limit int,
+	resolver PlaylistResolver,
+) (ImportResult, error) {
+	result := ImportResult{Added: 0, Deferred: 0, Skipped: 0, Resolved: 0, Unresolved: 0}
 	if client == nil {
 		return result, errors.New("miniflux client is nil")
 	}
@@ -107,11 +123,30 @@ func Import(ctx context.Context, client *Client, urlFile string, limit int) (Imp
 		return result, err
 	}
 	candidates := ExtractYouTubeURLs(feeds)
-	appended, appendErr := urls.AppendYouTube(urlFile, candidates, limit)
+	var entryResolver urls.EntryResolver
+	if resolver != nil {
+		entryResolver = func(ctx context.Context, entry urls.Entry) (urls.Entry, bool, error) {
+			channelID, resolved, resolveErr := resolver(ctx, entry.URL)
+			if resolveErr != nil || !resolved {
+				return entry, false, resolveErr
+			}
+			if !ValidChannelID(channelID) {
+				return entry, false, nil
+			}
+			channelEntry, classifyErr := urls.Classify("https://www.youtube.com/channel/" + channelID)
+			if classifyErr != nil {
+				return entry, false, fmt.Errorf("classify resolved channel: %w", classifyErr)
+			}
+			return channelEntry, true, nil
+		}
+	}
+	appended, appendErr := urls.AppendYouTubeWithResolver(ctx, urlFile, candidates, limit, entryResolver)
 	result = ImportResult{
-		Added:    appended.Added,
-		Deferred: appended.Deferred,
-		Skipped:  appended.Skipped + len(feeds) - len(candidates),
+		Added:      appended.Added,
+		Deferred:   appended.Deferred,
+		Skipped:    appended.Skipped + len(feeds) - len(candidates),
+		Resolved:   appended.Resolved,
+		Unresolved: appended.Unresolved,
 	}
 	if appendErr != nil {
 		return result, fmt.Errorf("append imported urls: %w", appendErr)
@@ -226,6 +261,12 @@ func validFeedID(id string) bool {
 		return false
 	}
 	return true
+}
+
+// ValidChannelID reports whether id is a safe YouTube channel identifier.
+// It reuses validFeedID's character set, which covers YouTube channel IDs.
+func ValidChannelID(id string) bool {
+	return len(id) > 2 && strings.HasPrefix(id, "UC") && validFeedID(id)
 }
 
 // requestError hides network addresses and request details while retaining

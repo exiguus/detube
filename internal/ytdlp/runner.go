@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Output templates, relative to the data directory (the working directory of
@@ -24,6 +25,9 @@ const (
 	maxStderrBytes = 64 * 1024
 	// maxStderrTail caps the stderr snippet included in error messages.
 	maxStderrTail = 2000
+
+	playlistOwnerTimeout    = 30 * time.Second
+	maxPlaylistOwnerEntries = 100
 )
 
 // Runner invokes the yt-dlp binary with the archive's fixed arguments;
@@ -117,6 +121,58 @@ func (r *Runner) ListChannel(ctx context.Context, tabURL string, maxVideos int) 
 		return nil, perr
 	}
 	return listing, nil
+}
+
+// PlaylistChannelID returns the sole channel represented by a complete flat
+// playlist listing. Incomplete, oversized and mixed listings return false.
+func (r *Runner) PlaylistChannelID(ctx context.Context, rawURL string) (string, bool, error) {
+	resolveCtx, cancel := context.WithTimeout(ctx, playlistOwnerTimeout)
+	defer cancel()
+	args := []string{
+		"--ignore-config",
+		"--config-locations", r.confFile,
+		"--simulate",
+		"--no-download-archive",
+		"--no-write-info-json",
+		"--no-write-thumbnail",
+		"--no-write-playlist-metafiles",
+		"--no-mark-watched",
+		"--no-progress",
+		"--flat-playlist",
+		"--dump-single-json",
+		"--playlist-end", strconv.Itoa(maxPlaylistOwnerEntries + 1),
+		rawURL,
+	}
+	stdout, err := r.run(resolveCtx, args)
+	if err != nil {
+		return "", false, err
+	}
+	listing, parseErr := ParsePlaylistJSON(stdout)
+	if parseErr != nil {
+		return "", false, parseErr
+	}
+	channelID, ok := singlePlaylistChannel(listing)
+	return channelID, ok, nil
+}
+
+// singlePlaylistChannel returns the common entry channel ID. Entry channel
+// IDs take precedence over the playlist owner: curators differ from creators.
+func singlePlaylistChannel(listing *PlaylistJSON) (string, bool) {
+	if listing == nil || listing.PlaylistCount <= 0 ||
+		listing.PlaylistCount > maxPlaylistOwnerEntries ||
+		listing.PlaylistCount != len(listing.Entries) {
+		return "", false
+	}
+	channelID := listing.Entries[0].ChannelID
+	if channelID == "" {
+		return "", false
+	}
+	for _, entry := range listing.Entries {
+		if entry.ChannelID != channelID {
+			return "", false
+		}
+	}
+	return channelID, true
 }
 
 // DownloadChannel downloads the newest maxVideos videos of a channel tab

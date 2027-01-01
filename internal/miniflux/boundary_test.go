@@ -120,7 +120,7 @@ func TestImportNilClient(t *testing.T) {
 	if !strings.Contains(err.Error(), "client is nil") {
 		t.Errorf("error = %v, want nil client message", err)
 	}
-	want := miniflux.ImportResult{Added: 0, Deferred: 0, Skipped: 0}
+	want := miniflux.ImportResult{Added: 0, Deferred: 0, Skipped: 0, Resolved: 0, Unresolved: 0}
 	if result != want {
 		t.Errorf("result = %+v, want zero result", result)
 	}
@@ -147,7 +147,7 @@ func TestImportFeedsErrorPropagates(t *testing.T) {
 	if strings.Contains(err.Error(), boundaryAPIKey) {
 		t.Error("API token appeared in the import error")
 	}
-	want := miniflux.ImportResult{Added: 0, Deferred: 0, Skipped: 0}
+	want := miniflux.ImportResult{Added: 0, Deferred: 0, Skipped: 0, Resolved: 0, Unresolved: 0}
 	if result != want {
 		t.Errorf("result = %+v, want zero result", result)
 	}
@@ -196,7 +196,7 @@ func TestImportEmptyFeedsNoop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import with empty feeds: %v", err)
 	}
-	want := miniflux.ImportResult{Added: 0, Deferred: 0, Skipped: 0}
+	want := miniflux.ImportResult{Added: 0, Deferred: 0, Skipped: 0, Resolved: 0, Unresolved: 0}
 	if result != want {
 		t.Errorf("result = %+v, want zero result", result)
 	}

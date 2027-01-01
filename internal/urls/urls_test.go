@@ -242,3 +242,31 @@ func FuzzClassify(f *testing.F) {
 		}
 	})
 }
+
+func TestChannelIDFromPlaylistID(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		playlistID string
+		want       string
+	}{
+		{name: "popular uploads", playlistID: "UULFMbiTMFu2Sm06aiKbxQ3ibg", want: "UCMbiTMFu2Sm06aiKbxQ3ibg"},
+		{name: "all uploads", playlistID: "UUMbiTMFu2Sm06aiKbxQ3ibg", want: "UCMbiTMFu2Sm06aiKbxQ3ibg"},
+		{name: "shorts", playlistID: "UUSHMbiTMFu2Sm06aiKbxQ3ibg", want: "UCMbiTMFu2Sm06aiKbxQ3ibg"},
+		{name: "live streams", playlistID: "UULVMbiTMFu2Sm06aiKbxQ3ibg", want: "UCMbiTMFu2Sm06aiKbxQ3ibg"},
+		{name: "movies", playlistID: "UUMOMbiTMFu2Sm06aiKbxQ3ibg", want: "UCMbiTMFu2Sm06aiKbxQ3ibg"},
+		{name: "UULF matches before UU", playlistID: "UULF-1QyV5znTbu0PyUpmdQe2w", want: "UC-1QyV5znTbu0PyUpmdQe2w"},
+		{name: "regular playlist", playlistID: "PLrEn8Typ7RwKs7LrJ5BKrGRKzJqZ8KqJq", want: ""},
+		{name: "mix playlist", playlistID: "RDMbiTMFu2Sm06aiKbxQ3ibg", want: ""},
+		{name: "empty", playlistID: "", want: ""},
+		{name: "bare UU", playlistID: "UU", want: "UC"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := urls.ChannelIDFromPlaylistID(test.playlistID); got != test.want {
+				t.Errorf("ChannelIDFromPlaylistID(%q) = %q, want %q", test.playlistID, got, test.want)
+			}
+		})
+	}
+}

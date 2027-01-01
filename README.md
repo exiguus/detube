@@ -72,8 +72,15 @@ Important behavior:
   stay in `archive.txt` and are never downloaded again.
 - Missing media is re-queued automatically. Partial `.part` and `.f<format>`
   files are not playable media; orphaned fragments may need manual cleanup.
-- Miniflux import deduplicates before its 10-URL cap and never downloads.
-  Use HTTPS for `MINIFLUX_URL`.
+- Miniflux import deduplicates before its 10-URL cap and never downloads media.
+  Playlists with deterministic channel-encoding IDs (`UU`, `UULF`, `UUSH`, `UULV`,
+  `UUMO`) resolve to channels instantly without a yt-dlp lookup. Other playlists
+  are verified via yt-dlp: complete single-channel listings up to 100 entries become
+  channel subscriptions; mixed, larger, incomplete, or failed lookups remain playlists.
+  Each import performs at most 10 yt-dlp lookups and defers further playlists;
+  successful mappings are cached in `.cache/miniflux-playlists.json` without
+  revalidation or eviction. Existing `@handle` and `/channel/<id>` forms are not
+  merged automatically. Use HTTPS for `MINIFLUX_URL`.
 - Telegram sends the newest unnotified videos. `WEB_BASE_URL` must be reachable
   from readers, not localhost on a remote server.
 
@@ -129,7 +136,7 @@ data/
   channels/*.md, videos/*.md       metadata + descriptions
   media/channels/, media/other/    videos, images, info.json, subtitles
   site/                            generated website
-  .cache/                          yt-dlp and WebP caches
+  .cache/                          yt-dlp, WebP, and import caches
   corrupt/                         quarantined invalid metadata
 ```
 

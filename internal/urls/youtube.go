@@ -191,6 +191,19 @@ func cleanImportedEntry(entry Entry) Entry {
 	return cleaned
 }
 
+// ChannelIDFromPlaylistID extracts a channel ID from deterministic YouTube
+// playlist ID patterns (UU, UULF, UUSH, UULV, UUMO). Longer prefixes are
+// checked first so UULF matches before UU. Returns empty for unrecognized
+// patterns; the caller must validate the result.
+func ChannelIDFromPlaylistID(playlistID string) string {
+	for _, prefix := range []string{"UULF", "UUSH", "UULV", "UUMO", "UU"} {
+		if strings.HasPrefix(playlistID, prefix) {
+			return "UC" + playlistID[len(prefix):]
+		}
+	}
+	return ""
+}
+
 // stripTrackingParameters removes common share/analytics parameters without
 // removing video, playlist or start-time parameters.
 func stripTrackingParameters(query url.Values) {

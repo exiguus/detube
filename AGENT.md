@@ -44,8 +44,15 @@ configuration reference.
 - Sitegen activates a complete sibling directory with rollback. Source media is
   never modified or copied into the site.
 - Media serving supports Range requests. Do not add a server `WriteTimeout`.
-- Miniflux import adds at most 10 deduplicated URLs and never downloads. Tokens
-  use `X-Auth-Token`; redirects are refused.
+- Miniflux import adds at most 10 deduplicated URLs and never downloads media.
+  Playlists with deterministic channel-encoding IDs (`UU`, `UULF`, `UUSH`, `UULV`,
+  `UUMO`) resolve to channels without a yt-dlp lookup or entry cap. Other playlists
+  resolve only when complete single-channel listings have up to 100 entries;
+  mixed, incomplete, oversized, or failed lookups remain playlists. yt-dlp lookups
+  are capped at 10 per import, further playlists are deferred, and successful mappings
+  are cached in `.cache/miniflux-playlists.json` without revalidation or eviction.
+  Handle and channel-ID forms are not merged automatically. Tokens use `X-Auth-Token`;
+  redirects are refused.
 - Telegram state prevents routine duplicates. `WEB_BASE_URL` must be publicly
   reachable from digest readers.
 - Application logs use `slog` on stdout. Logs and `data/urls.txt` are private.

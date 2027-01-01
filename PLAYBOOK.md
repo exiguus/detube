@@ -18,7 +18,10 @@ a private static website without ads, tracking, accounts, or recommendations.
 - Missing media is healed; partial downloads are never marked playable.
 - Metadata uses markdown/YAML and atomic writes; corrupt files are quarantined.
 - Sitegen uses an atomic directory swap; media stays outside the generated site.
-- Miniflux import is bounded, deduplicated, and never starts downloads.
+- Miniflux import is bounded, deduplicated, and simulate-only. Playlists with
+  deterministic channel-encoding IDs (UU, UULF, UUSH, UULV, UUMO) resolve
+  instantly; others need a verified single-channel yt-dlp lookup. Cached mappings
+  in `.cache/miniflux-playlists.json` never expire; delete the file to re-resolve.
 - Telegram sends only new digest items; size warnings are best effort.
 - Cron wrappers share one lock; direct jobs must not overlap.
 - Cron logs redirect plainly to `/var/log/detube-*.log`.

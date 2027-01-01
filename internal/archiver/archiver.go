@@ -6,14 +6,11 @@ package archiver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/exiguus/detube/internal/atomicfile"
 	"github.com/exiguus/detube/internal/config"
 	"github.com/exiguus/detube/internal/model"
 	"github.com/exiguus/detube/internal/storage"
@@ -21,10 +18,7 @@ import (
 	"github.com/exiguus/detube/internal/ytdlp"
 )
 
-const (
-	dirPerm  = 0o755
-	filePerm = 0o644
-)
+const filePerm = 0o644
 
 type Archiver struct {
 	cfg    config.ArchiveConfig
@@ -211,25 +205,8 @@ func (a *Archiver) processEntry(ctx context.Context, entry urls.Entry, report *R
 }
 
 func (a *Archiver) ensureConf() error {
-	path := a.store.ConfPath()
-	info, err := os.Stat(path)
-	if err == nil {
-		if info.IsDir() {
-			return fmt.Errorf("yt-dlp config %s is a directory", path)
-		}
-		return nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("stat yt-dlp config %s: %w", path, err)
-	}
-	if mkdirErr := os.MkdirAll(filepath.Dir(path), dirPerm); mkdirErr != nil {
-		return fmt.Errorf("create data dir: %w", mkdirErr)
-	}
-	if werr := atomicfile.WriteFile(path, []byte(ytdlp.DefaultConf), filePerm); werr != nil {
-		return fmt.Errorf("write default yt-dlp.conf: %w", werr)
-	}
-	if a.logger != nil {
-		a.logger.Info("wrote default yt-dlp.conf", slog.String("path", path))
+	if err := ytdlp.EnsureConf(a.store.ConfPath(), a.logger); err != nil {
+		return fmt.Errorf("ensure yt-dlp config: %w", err)
 	}
 	return nil
 }

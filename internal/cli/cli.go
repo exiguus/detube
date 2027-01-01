@@ -47,6 +47,8 @@ Commands:
   run       Pipeline: archive -> sitegen.
   notify    Send the newest not-yet-notified videos via Telegram.
   import    Add up to 10 new YouTube URLs from Miniflux feeds to the URL list.
+            Playlists with deterministic IDs (UU, UULF, UUSH, UULV, UUMO) resolve
+            to channels instantly; others need a verified single-channel lookup.
   help      Show this help text.
 
 The URL list file (DETUBE_URL_FILE, default <data>/urls.txt) holds one URL
@@ -246,7 +248,7 @@ func dispatch(
 	case config.CommandNotify:
 		return runNotify(ctx, cfg, store, logger)
 	case config.CommandImport:
-		return runImport(ctx, cfg, logger)
+		return runImport(ctx, cfg, store, logger)
 	default:
 		return &unknownCommandError{Command: command}
 	}

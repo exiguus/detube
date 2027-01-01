@@ -39,19 +39,20 @@ type InfoJSON struct {
 // PlaylistJSON is the subset of a yt-dlp flat-playlist listing
 // (--flat-playlist --dump-single-json) for a channel tab.
 type PlaylistJSON struct {
-	ID          string          `json:"id"`
-	Title       string          `json:"title"`
-	Channel     string          `json:"channel"`
-	ChannelID   string          `json:"channel_id"`
-	ChannelURL  string          `json:"channel_url"`
-	Uploader    string          `json:"uploader"`
-	UploaderID  string          `json:"uploader_id"`
-	WebpageURL  string          `json:"webpage_url"`
-	OriginalURL string          `json:"original_url"`
-	Description string          `json:"description"`
-	Thumbnails  []ThumbnailJSON `json:"thumbnails"`
-	Type        string          `json:"_type"`
-	Entries     []PlaylistEntry `json:"entries"`
+	ID            string          `json:"id"`
+	Title         string          `json:"title"`
+	PlaylistCount int             `json:"playlist_count"`
+	Channel       string          `json:"channel"`
+	ChannelID     string          `json:"channel_id"`
+	ChannelURL    string          `json:"channel_url"`
+	Uploader      string          `json:"uploader"`
+	UploaderID    string          `json:"uploader_id"`
+	WebpageURL    string          `json:"webpage_url"`
+	OriginalURL   string          `json:"original_url"`
+	Description   string          `json:"description"`
+	Thumbnails    []ThumbnailJSON `json:"thumbnails"`
+	Type          string          `json:"_type"`
+	Entries       []PlaylistEntry `json:"entries"`
 }
 
 // ThumbnailJSON is one image in a yt-dlp listing. Channel listings mix wide
@@ -68,6 +69,7 @@ type PlaylistEntry struct {
 	ID           string  `json:"id"`
 	Title        string  `json:"title"`
 	URL          string  `json:"url"`
+	ChannelID    string  `json:"channel_id"`
 	Duration     float64 `json:"duration"`
 	LiveStatus   string  `json:"live_status"`
 	Availability string  `json:"availability"`
