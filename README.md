@@ -149,6 +149,20 @@ into `site/`.
 
 Pages use `noindex, nofollow, noarchive`; `robots.txt` forbids crawlers.
 
+## Troubleshooting
+
+### YouTube bot confirmation
+
+Docker cannot use `--cookies-from-browser`; it has no browser profile. See
+[yt-dlp's YouTube cookie instructions][yt-dlp-cookies], then configure
+`--cookies /data/cookies.txt` in `data/yt-dlp.conf`. Never commit the file.
+
+If bot checks persist, see [yt-dlp's PO Token guide][yt-dlp-po-token]; the
+server IP may also be blocked.
+
+[yt-dlp-cookies]: https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies
+[yt-dlp-po-token]: https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide
+
 ## Development
 
 ```bash
