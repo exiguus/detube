@@ -100,7 +100,7 @@ make logs
 
 The container runs as UID 1000 and mounts `./data` at `/data`; ensure that UID
 can write it. For GHCR, replace `build:` with
-`image: ghcr.io/exiguus/detube:v0.1`, then run `docker compose pull` and
+`image: ghcr.io/exiguus/detube:latest`, then run `docker compose pull` and
 `docker compose up -d`.
 
 One-shot jobs use the same image and data:
