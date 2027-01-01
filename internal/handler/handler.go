@@ -1,6 +1,4 @@
-// Package handler provides the HTTP handlers for the detube service:
-// health and status endpoints, the generated static website and the
-// archived media files.
+// Package handler provides the HTTP handlers for the detube service.
 package handler
 
 import (
@@ -18,26 +16,19 @@ import (
 // ServiceName is reported by the /api/v1/status endpoint.
 const ServiceName = "detube"
 
-// Register registers the HTTP handlers on the provided mux using the given
-// optional rate limiter and optional list of trusted proxies.
-// Passing a nil limiter disables rate limiting. Passing nil for trustedProxies
-// means header-based client extraction is disabled and req.RemoteAddr will be
-// used for rate limiting.
+// Register registers the HTTP handlers on mux. A nil limiter disables rate
+// limiting; nil trustedProxies disables header-based client IP extraction.
 func Register(
 	mux *http.ServeMux,
 	limiter *ratelimit.Manager,
 	trustedProxies []*net.IPNet,
 	logger *slog.Logger,
 ) {
-	// Healthcheck endpoints for readiness/liveness probes.
 	mux.HandleFunc("/healthz", makeHealthHandler(logger))
 	mux.HandleFunc("/health", makeHealthHandler(logger))
-	// Status endpoint, rate limited like future public API endpoints.
 	mux.HandleFunc("/api/v1/status", makeStatusHandler(limiter, trustedProxies, logger))
 }
 
-// handleRateLimit checks the request against the rate limiter and writes a
-// 429 response when the limit is exceeded. It returns false in that case.
 func handleRateLimit(
 	writer http.ResponseWriter,
 	req *http.Request,
@@ -47,17 +38,7 @@ func handleRateLimit(
 	if limiter == nil {
 		return true
 	}
-	clientIP := req.RemoteAddr
-	if len(trusted) > 0 {
-		clientIP = ClientIP(req, trusted)
-	} else {
-		// ensure we pass only host portion
-		host, _, err := net.SplitHostPort(req.RemoteAddr)
-		if err == nil {
-			clientIP = host
-		}
-	}
-	if !limiter.Allow(clientIP) {
+	if !limiter.Allow(ClientIP(req, trusted)) {
 		writer.Header().Set("Retry-After", "1")
 		writeError(writer, http.StatusTooManyRequests, "rate limit exceeded")
 		return false
@@ -65,7 +46,6 @@ func handleRateLimit(
 	return true
 }
 
-// makeStatusHandler returns a handler that reports basic service information.
 func makeStatusHandler(
 	limiter *ratelimit.Manager,
 	trusted []*net.IPNet,
@@ -95,12 +75,12 @@ func makeStatusHandler(
 	}
 }
 
-// makeHealthHandler returns a simple healthcheck handler that responds 200 OK
-// with a small JSON body. Useful for liveness/readiness probes.
+// makeHealthHandler responds 200 OK; requests log at debug level because
+// probes fire every few seconds and would flood the info log.
 func makeHealthHandler(logger *slog.Logger) http.HandlerFunc {
 	return func(writer http.ResponseWriter, req *http.Request) {
 		if logger != nil {
-			logger.InfoContext(req.Context(), "http request",
+			logger.DebugContext(req.Context(), "http request",
 				slog.String("method", req.Method),
 				slog.String("remote", req.RemoteAddr),
 				slog.String("path", req.URL.Path),
@@ -110,7 +90,6 @@ func makeHealthHandler(logger *slog.Logger) http.HandlerFunc {
 	}
 }
 
-// writeError writes a JSON ErrorResponse with the given HTTP status.
 func writeError(writer http.ResponseWriter, status int, msg string) {
 	writeJSON(writer, status, api.ErrorResponse{
 		Status:    status,
@@ -119,7 +98,6 @@ func writeError(writer http.ResponseWriter, status int, msg string) {
 	})
 }
 
-// writeJSON writes the value as JSON with the given HTTP status code.
 func writeJSON(writer http.ResponseWriter, status int, value any) {
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(status)

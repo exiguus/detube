@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,10 +63,25 @@ func writeSynced(path, content string) error {
 	return file.Close()
 }
 
+// occupyPort keeps a bound TCP port open until the test ends so the server
+// under test cannot bind it.
+func occupyPort(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatalf("occupy port: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	_, port, serr := net.SplitHostPort(listener.Addr().String())
+	if serr != nil {
+		t.Fatalf("split listener address: %v", serr)
+	}
+	return port
+}
+
 // setupEnv points the CLI at a temp data directory with the given URLs file
-// content and a fake yt-dlp binary. All optional features that could slow
-// tests down, send real messages or load the developer's real .env are
-// disabled explicitly.
+// content and a fake yt-dlp binary; optional features that could slow tests,
+// send real messages or load the developer's real .env are disabled.
 func setupEnv(t *testing.T, urlsContent string) string {
 	t.Helper()
 	dataDir := t.TempDir()
@@ -79,8 +95,6 @@ func setupEnv(t *testing.T, urlsContent string) string {
 	// Never load the real .env (it holds live Telegram credentials).
 	t.Setenv("ENV_FILE", filepath.Join(dataDir, "no-such.env"))
 	t.Setenv("WEB_BASE_URL", "http://localhost:8080")
-	// No real pauses between URL entries, no pruning, no size cap, no
-	// Telegram credentials in tests unless a test sets them explicitly.
 	t.Setenv("DETUBE_CHANNEL_DELAY_SECONDS", "0")
 	t.Setenv("DETUBE_MAX_KEEP_PER_CHANNEL", "0")
 	t.Setenv("DETUBE_MAX_CHANNELS_PER_RUN", "0")
@@ -91,6 +105,9 @@ func setupEnv(t *testing.T, urlsContent string) string {
 	t.Setenv("DETUBE_TELEGRAM_NEWEST", "")
 	t.Setenv("MINIFLUX_URL", "")
 	t.Setenv("MINIFLUX_API_KEY", "")
+	// No trusted proxies from the developer's real environment (serve
+	// validation parses them).
+	t.Setenv("TRUSTED_PROXIES", "")
 	if urlsContent != "" {
 		if err := os.WriteFile(filepath.Join(dataDir, "urls.txt"), []byte(urlsContent), 0o644); err != nil {
 			t.Fatalf("write urls: %v", err)
@@ -136,7 +153,6 @@ func TestArchiveAndSitegen(t *testing.T) {
 	if !bytes.Equal(archiveBefore, archiveAfter) {
 		t.Error("sitegen changed the last archive report")
 	}
-	// The site and the run status were written.
 	if _, statErr := os.Stat(filepath.Join(dataDir, "site", "index.html")); statErr != nil {
 		t.Errorf("site index missing: %v", statErr)
 	}
@@ -209,8 +225,8 @@ func TestNotifyRequiresCredentials(t *testing.T) {
 }
 
 func TestArchiveSizeCapAboveWithoutTelegram(t *testing.T) {
-	// A tiny size cap puts the (fake) archive above the limit; without
-	// Telegram credentials the run only logs the warning and still succeeds.
+	// A tiny cap puts the fake archive above the limit; without Telegram
+	// credentials the run only logs the warning and still succeeds.
 	setupEnv(t, "https://www.youtube.com/@fake\n")
 	t.Setenv("DETUBE_MAX_TOTAL_SIZE_GB", "0.000000001")
 	if code := cli.Main([]string{"archive"}); code != 0 {
@@ -269,5 +285,59 @@ func TestImportCommand(t *testing.T) {
 	}
 	if !strings.Contains(string(status), "ok: true") {
 		t.Errorf("import status not ok: %s", status)
+	}
+}
+
+func TestServeInvalidPort(t *testing.T) {
+	for _, port := range []string{"not-a-port", "0", "-1", "65536"} {
+		t.Run(port, func(t *testing.T) {
+			dataDir := setupEnv(t, "")
+			t.Setenv("PORT", port)
+			if code := cli.Main([]string{"serve"}); code != 1 {
+				t.Errorf("serve exit code = %d, want 1 for PORT=%q", code, port)
+			}
+			status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
+			if err != nil {
+				t.Fatalf("read status: %v", err)
+			}
+			if !strings.Contains(string(status), "ok: false") ||
+				!strings.Contains(string(status), "PORT") {
+				t.Errorf("status should record the port validation failure: %s", status)
+			}
+		})
+	}
+}
+
+func TestServeListenFailure(t *testing.T) {
+	dataDir := setupEnv(t, "")
+	t.Setenv("PORT", occupyPort(t))
+
+	if code := cli.Main([]string{"serve"}); code != 1 {
+		t.Errorf("serve exit code = %d, want 1 on an occupied port", code)
+	}
+	status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
+	if err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	for _, want := range []string{"ok: false", "command: serve", "listen and serve"} {
+		if !strings.Contains(string(status), want) {
+			t.Errorf("status should contain %q: %s", want, status)
+		}
+	}
+}
+
+func TestServeDefaultCommand(t *testing.T) {
+	dataDir := setupEnv(t, "")
+	t.Setenv("PORT", occupyPort(t))
+
+	if code := cli.Main(nil); code != 1 {
+		t.Errorf("default command exit code = %d, want 1 on an occupied port", code)
+	}
+	status, err := os.ReadFile(filepath.Join(dataDir, "status.md"))
+	if err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	if !strings.Contains(string(status), "command: serve") {
+		t.Errorf("default command should be recorded as serve: %s", status)
 	}
 }

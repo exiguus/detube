@@ -1,7 +1,6 @@
 // Package urls reads the URL list file (urls.txt) and classifies each entry:
-// channel URLs are archived as channels (newest videos window), every other
-// URL (single videos, playlists, shorts, non-YouTube links) is downloaded
-// into the "other" section of the archive.
+// channel URLs are archived as channels, every other URL is downloaded into
+// the "other" section of the archive.
 package urls
 
 import (
@@ -10,9 +9,9 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"unicode"
 )
 
-// Entry kinds produced by Classify.
 const (
 	KindChannel = "channel"
 	KindOther   = "other"
@@ -26,21 +25,19 @@ const namedRootSegments = 2
 // URLs without an explicit tab are normalized to this tab for archiving.
 const videosTab = "videos"
 
-// Entry is one usable line of the URL file.
 type Entry struct {
 	// URL is the normalized URL as given in the file (scheme ensured).
 	URL string
 	// ArchiveURL is the URL passed to yt-dlp: the channel's videos tab for
 	// channel entries, the URL itself for other entries.
 	ArchiveURL string
-	// Kind is KindChannel or KindOther.
-	Kind string
+	Kind       string
 	// Line is the 1-based line number in the file, used in log messages.
 	Line int
 }
 
-// LineError reports one unusable line of the URL file. Bad lines are
-// skipped with a warning; they never abort the whole run.
+// LineError reports one unusable line of the URL file; bad lines are skipped
+// with a warning and never abort the whole run.
 type LineError struct {
 	Line int
 	Raw  string
@@ -51,14 +48,10 @@ func (e *LineError) Error() string {
 	return fmt.Sprintf("line %d: %q: %v", e.Line, e.Raw, e.Err)
 }
 
-// Unwrap returns the underlying parse error.
 func (e *LineError) Unwrap() error {
 	return e.Err
 }
 
-// Load reads and parses the URL file at path. It returns the usable entries
-// and the per-line errors of skipped lines. A missing or unreadable file is
-// returned as the error return value.
 func Load(path string) ([]Entry, []LineError, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -69,8 +62,7 @@ func Load(path string) ([]Entry, []LineError, error) {
 }
 
 // Parse parses the content of a URL file: one URL per line, blank lines and
-// lines starting with # are ignored. It returns the usable entries and the
-// per-line errors of skipped lines.
+// lines starting with # are ignored.
 func Parse(content string) ([]Entry, []LineError) {
 	entries := make([]Entry, 0)
 	lineErrors := make([]LineError, 0)
@@ -90,15 +82,18 @@ func Parse(content string) ([]Entry, []LineError) {
 	return entries, lineErrors
 }
 
-// Classify normalizes one URL and decides its entry kind. Channel URLs
-// (youtube.com/@handle, /channel/<id>, /c/<name>, /user/<name>, with or
-// without an explicit tab) become KindChannel entries whose ArchiveURL
-// points at the channel's videos tab; every other URL becomes a KindOther
-// entry. A missing URL scheme is defaulted to https.
+// Classify normalizes one URL and decides its entry kind: channel URLs
+// become KindChannel entries whose ArchiveURL points at the channel's videos
+// tab, every other URL becomes KindOther. Internal whitespace is rejected
+// because accepting it would make parse/serialize/re-classify normalization
+// unstable.
 func Classify(raw string) (Entry, error) {
 	candidate := strings.TrimSpace(raw)
 	if candidate == "" {
 		return Entry{URL: "", ArchiveURL: "", Kind: "", Line: 0}, errors.New("empty url")
+	}
+	if strings.IndexFunc(candidate, unicode.IsSpace) >= 0 {
+		return Entry{URL: "", ArchiveURL: "", Kind: "", Line: 0}, errors.New("url contains unescaped whitespace")
 	}
 	if !strings.Contains(candidate, "://") {
 		candidate = "https://" + candidate
@@ -147,9 +142,6 @@ func channelRootLen(parsed *url.URL) (int, bool) {
 	}
 }
 
-// withVideosTab returns the URL with the channel's videos tab: URLs that
-// already name an explicit tab (a path segment beyond the channel root) are
-// returned unchanged, all others get "/videos" appended.
 func withVideosTab(parsed *url.URL, rootLen int) string {
 	segments := pathSegments(parsed.Path)
 	if len(segments) > rootLen {
@@ -160,7 +152,6 @@ func withVideosTab(parsed *url.URL, rootLen int) string {
 	return clone.String()
 }
 
-// pathSegments splits a URL path into its non-empty segments.
 func pathSegments(path string) []string {
 	parts := strings.Split(path, "/")
 	segments := make([]string, 0, len(parts))

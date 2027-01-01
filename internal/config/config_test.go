@@ -9,7 +9,7 @@ import (
 	"github.com/exiguus/detube/internal/config"
 )
 
-// clearEnv empties all configuration keys so tests are independent of the
+// clearEnv empties all configuration keys so tests do not depend on the
 // developer's shell environment.
 func clearEnv(t *testing.T) {
 	t.Helper()
@@ -101,7 +101,6 @@ func TestNonNegativeIntKeys(t *testing.T) {
 	if cfg.Archive.ChannelDelaySeconds != 0 {
 		t.Errorf("delay = %d, want 0 (no pause)", cfg.Archive.ChannelDelaySeconds)
 	}
-	// Negative and unparseable values fall back to the defaults.
 	t.Setenv("DETUBE_MAX_KEEP_PER_CHANNEL", "-5")
 	t.Setenv("DETUBE_MAX_CHANNELS_PER_RUN", "abc")
 	cfg = config.Load()
@@ -126,6 +125,39 @@ func TestMaxTotalSizeGB(t *testing.T) {
 	t.Setenv("DETUBE_MAX_TOTAL_SIZE_GB", "-1")
 	if got := config.Load().Archive.MaxTotalSizeGB; got != 100 {
 		t.Errorf("max total size = %f, want default 100", got)
+	}
+}
+
+// TestNonFiniteFloatKeys verifies that NaN and infinities, which
+// strconv.ParseFloat accepts, are rejected so they cannot silently disable
+// the rate limit or size cap.
+func TestNonFiniteFloatKeys(t *testing.T) {
+	for _, value := range []string{"NaN", "+Inf", "-Inf"} {
+		t.Run(value, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("RATE_LIMIT_RPS", value)
+			t.Setenv("DETUBE_MAX_TOTAL_SIZE_GB", value)
+			cfg := config.Load()
+			if cfg.Web.RateLimitRPS != 10 {
+				t.Errorf("rate limit rps = %f, want default 10 for %q", cfg.Web.RateLimitRPS, value)
+			}
+			if cfg.Archive.MaxTotalSizeGB != 100 {
+				t.Errorf("max total size = %f, want default 100 for %q", cfg.Archive.MaxTotalSizeGB, value)
+			}
+			warnings := config.FallbackWarnings(config.CommandServe)
+			if len(warnings) != 2 {
+				t.Fatalf("warnings = %d, want 2 for %q: %v", len(warnings), value, warnings)
+			}
+			var joined strings.Builder
+			for _, warning := range warnings {
+				joined.WriteString(warning.Error() + "\n")
+			}
+			for _, key := range []string{"RATE_LIMIT_RPS", "DETUBE_MAX_TOTAL_SIZE_GB"} {
+				if !strings.Contains(joined.String(), key) {
+					t.Errorf("warnings should mention %s for %q:\n%s", key, value, joined.String())
+				}
+			}
+		})
 	}
 }
 
@@ -282,7 +314,6 @@ func TestFallbackWarnings(t *testing.T) {
 	if !strings.Contains(warnings[0].Error(), "DETUBE_MAX_VIDEOS") {
 		t.Errorf("warning = %q", warnings[0])
 	}
-	// Empty values never warn.
 	clearEnv(t)
 	if again := config.FallbackWarnings(config.CommandArchive); len(again) != 0 {
 		t.Errorf("warnings = %d, want 0", len(again))
@@ -311,7 +342,6 @@ func TestFallbackWarningsNewKeys(t *testing.T) {
 			t.Errorf("warnings should mention %s:\n%s", want, joined.String())
 		}
 	}
-	// Zero is valid for the non-negative keys and never warns.
 	clearEnv(t)
 	t.Setenv("DETUBE_MAX_KEEP_PER_CHANNEL", "0")
 	t.Setenv("DETUBE_CHANNEL_DELAY_SECONDS", "0")

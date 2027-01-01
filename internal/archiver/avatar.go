@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/exiguus/detube/internal/atomicfile"
 	"github.com/exiguus/detube/internal/model"
-	"github.com/exiguus/detube/internal/storage"
 )
 
 const (
@@ -22,10 +22,9 @@ const (
 	avatarFileBase    = "avatar"
 )
 
-// archiveAvatar downloads rawURL into the channel's media directory and
-// returns the new file relative to the data root. An unchanged avatar whose
-// file still exists is not downloaded again. The previous file is removed
-// only when it is a sibling of the new avatar in the same channel directory.
+// An unchanged avatar whose file still exists is not downloaded again. The
+// previous file is removed only when it is a sibling in the same channel
+// directory.
 func (a *Archiver) archiveAvatar(
 	ctx context.Context,
 	channelID string,
@@ -44,9 +43,12 @@ func (a *Archiver) archiveAvatar(
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(a.store.MediaDir(), "channels", storage.SanitizeName(channelID))
+	dir, derr := a.store.ChannelMediaDir(channelID)
+	if derr != nil {
+		return "", fmt.Errorf("select channel avatar directory: %w", derr)
+	}
 	destination := filepath.Join(dir, avatarFileBase+ext)
-	if werr := writeFileAtomic(destination, data); werr != nil {
+	if werr := atomicfile.WriteFile(destination, data, filePerm); werr != nil {
 		return "", fmt.Errorf("write channel avatar: %w", werr)
 	}
 	if existing != nil && existing.AvatarFile != "" {
@@ -61,8 +63,7 @@ func (a *Archiver) archiveAvatar(
 	return relativeToRoot(a.store.Root(), destination), nil
 }
 
-// downloadAvatar fetches one avatar image with a timeout and a hard size
-// cap. Only successful responses with a supported image content type are
+// Only successful responses with a supported image content type are
 // accepted; HTML error pages must never become archived avatars.
 func downloadAvatar(ctx context.Context, rawURL string) ([]byte, string, error) {
 	req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -98,8 +99,6 @@ func downloadAvatar(ctx context.Context, rawURL string) ([]byte, string, error) 
 	return data, ext, nil
 }
 
-// avatarExtension returns a filename extension for a detected image content
-// type. Unsupported formats return an empty string.
 func avatarExtension(contentType string) string {
 	switch strings.ToLower(contentType) {
 	case "image/jpeg":

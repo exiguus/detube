@@ -27,8 +27,8 @@ exit 0
 
 // writeFakeBinary writes the fake yt-dlp script into a temp bin directory
 // and returns its path. The file is synced and closed before it is executed:
-// some filesystems otherwise return ETXTBSY ("text file busy") when a
-// just-written script is exec'ed immediately.
+// some filesystems otherwise return ETXTBSY when a just-written script is
+// exec'ed immediately.
 func writeFakeBinary(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -51,7 +51,6 @@ func writeFakeBinary(t *testing.T) string {
 	return path
 }
 
-// readArgs returns the recorded arguments of the last fake binary run.
 func readArgs(t *testing.T, workDir string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(workDir, "args.txt"))
@@ -81,7 +80,12 @@ func TestListChannel(t *testing.T) {
 	archiveFile := filepath.Join(workDir, "archive.txt")
 	runner := ytdlp.NewRunner(bin, confFile, archiveFile, workDir, 600, nil)
 
-	listing, err := runner.ListChannel(context.Background(), "https://www.youtube.com/@fake/videos", 7)
+	var listing *ytdlp.PlaylistJSON
+	err := runWithExecRetry(func() error {
+		var listErr error
+		listing, listErr = runner.ListChannel(context.Background(), "https://www.youtube.com/@fake/videos", 7)
+		return listErr
+	})
 	if err != nil {
 		t.Fatalf("list channel: %v", err)
 	}
@@ -129,7 +133,9 @@ func TestDownloadArgs(t *testing.T) {
 		nil,
 	)
 
-	if err := runner.DownloadChannel(context.Background(), "https://www.youtube.com/@fake/videos", 10); err != nil {
+	if err := runWithExecRetry(func() error {
+		return runner.DownloadChannel(context.Background(), "https://www.youtube.com/@fake/videos", 10)
+	}); err != nil {
 		t.Fatalf("download channel: %v", err)
 	}
 	args := readArgs(t, workDir)
@@ -146,12 +152,15 @@ func TestDownloadArgs(t *testing.T) {
 		}
 	}
 
-	if derr := runner.DownloadOther(context.Background(), "https://youtu.be/abc"); derr != nil {
+	if derr := runWithExecRetry(func() error {
+		return runner.DownloadOther(context.Background(), "https://youtu.be/abc", 10)
+	}); derr != nil {
 		t.Fatalf("download other: %v", derr)
 	}
 	args = readArgs(t, workDir)
 	for _, want := range []string{
 		"--output media/other/%(id)s.%(ext)s",
+		"--max-downloads 10",
 		"--match-filter duration > 600 & !is_live",
 		"https://youtu.be/abc",
 	} {
@@ -176,7 +185,9 @@ func TestDownloadArgsWithoutMinDuration(t *testing.T) {
 		0,
 		nil,
 	)
-	if err := runner.DownloadOther(context.Background(), "https://youtu.be/abc"); err != nil {
+	if err := runWithExecRetry(func() error {
+		return runner.DownloadOther(context.Background(), "https://youtu.be/abc", 10)
+	}); err != nil {
 		t.Fatalf("download other: %v", err)
 	}
 	args := readArgs(t, workDir)
@@ -191,13 +202,11 @@ func TestDownloadArgsWithoutMinDuration(t *testing.T) {
 func TestRunFailure(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "yt-dlp")
-	failingScript := "#!/bin/sh\necho boom >&2\nexit 1\n"
-	if err := os.WriteFile(bin, []byte(failingScript), 0o755); err != nil {
-		t.Fatalf("write fake binary: %v", err)
-	}
+	bin := writeRunnerScript(t, "#!/bin/sh\necho boom >&2\nexit 1\n")
 	runner := ytdlp.NewRunner(bin, "conf", "archive", dir, 0, nil)
-	err := runner.DownloadOther(context.Background(), "https://youtu.be/abc")
+	err := runWithExecRetry(func() error {
+		return runner.DownloadOther(context.Background(), "https://youtu.be/abc", 10)
+	})
 	if err == nil {
 		t.Fatal("expected error for failing binary")
 	}

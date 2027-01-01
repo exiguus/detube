@@ -14,22 +14,20 @@ import (
 )
 
 const (
-	// maxRememberedIDs caps how many notified video IDs the state file
-	// remembers; older entries are dropped (a video is only re-notified
-	// after ~500 other videos, which cannot happen for a personal archive
-	// in practice).
+	// maxRememberedIDs caps the remembered notified video IDs; older
+	// entries are dropped.
 	maxRememberedIDs = 500
 
-	// sizeWarningCooldown is the minimum time between two archive size
-	// warnings, so a cron-driven archive run cannot spam daily.
+	// sizeWarningCooldown is the minimum time between two size warnings so
+	// a cron-driven run cannot spam daily.
 	sizeWarningCooldown = 24 * time.Hour
 
 	secondsPerMinute = 60
 	secondsPerHour   = 3600
 )
 
-// SentSet returns the set of video IDs the state has already notified.
-// A nil state yields an empty set.
+// SentSet returns the set of already-notified video IDs; a nil state yields
+// an empty set.
 func SentSet(state *model.NotifyState) map[string]bool {
 	set := make(map[string]bool)
 	if state == nil {
@@ -41,9 +39,8 @@ func SentSet(state *model.NotifyState) map[string]bool {
 	return set
 }
 
-// NewestUnsent returns up to limit videos that are not in the sent set,
-// newest first (download date, then upload date, then ID). limit <= 0 yields
-// nothing.
+// NewestUnsent returns up to limit unsent videos, newest first (download
+// date, then upload date, then ID); limit <= 0 yields nothing.
 func NewestUnsent(videos []*model.Video, sent map[string]bool, limit int) []*model.Video {
 	if limit <= 0 {
 		return nil
@@ -70,11 +67,10 @@ func NewestUnsent(videos []*model.Video, sent map[string]bool, limit int) []*mod
 	return out
 }
 
-// BuildDigest renders the daily digest message (Telegram HTML): one entry
-// per video with title, channel and duration, plus the bare URL of its static
-// video page on a second line (clients auto-link bare URLs, and the URL stays
-// visible in plain-text copies). Titles and channel names are HTML-escaped.
-// baseURL must be reachable from the devices reading the digest.
+// BuildDigest renders the daily digest (Telegram HTML): one entry per video
+// plus the bare URL of its static page on a second line (clients auto-link
+// bare URLs). Titles and channel names are HTML-escaped; baseURL must be
+// reachable from the devices reading the digest.
 func BuildDigest(videos []*model.Video, baseURL string) string {
 	var buf strings.Builder
 	plural := "video"
@@ -99,9 +95,8 @@ func BuildDigest(videos []*model.Video, baseURL string) string {
 	return buf.String()
 }
 
-// BuildSizeWarning renders the archive size warning message (Telegram
-// HTML). capGB is the configured cap in GiB; keepPerChannel <= 0 means no
-// per-channel keep limit is configured. Sizes are rendered in human units.
+// BuildSizeWarning renders the archive size warning (Telegram HTML);
+// keepPerChannel <= 0 means no per-channel keep limit is configured.
 func BuildSizeWarning(totalBytes int64, capGB float64, keepPerChannel int) string {
 	var buf strings.Builder
 	buf.WriteString("<b>detube archive size warning</b>\n")
@@ -118,8 +113,8 @@ func BuildSizeWarning(totalBytes int64, capGB float64, keepPerChannel int) strin
 	return buf.String()
 }
 
-// SizeWarningDue reports whether a size warning may be sent now: never sent
-// before, or the last warning is older than the cooldown. A nil state means
+// SizeWarningDue reports whether a size warning may be sent now (never sent
+// before, or the last warning is older than the cooldown); a nil state means
 // never sent.
 func SizeWarningDue(state *model.NotifyState, now time.Time) bool {
 	if state == nil || state.LastSizeWarningAt == "" {
@@ -132,9 +127,9 @@ func SizeWarningDue(state *model.NotifyState, now time.Time) bool {
 	return now.Sub(last) >= sizeWarningCooldown
 }
 
-// RememberSent returns a copy of the state with the given video IDs appended
-// to SentIDs (capped at maxRememberedIDs, oldest dropped) and LastDigestAt
-// set to now. A nil state starts fresh.
+// RememberSent returns a copy of the state with the IDs appended to SentIDs
+// (capped at maxRememberedIDs, oldest dropped) and LastDigestAt set to now;
+// a nil state starts fresh.
 func RememberSent(state *model.NotifyState, ids []string, now time.Time) *model.NotifyState {
 	next := &model.NotifyState{
 		Type:              model.TypeNotifyState,
@@ -155,7 +150,7 @@ func RememberSent(state *model.NotifyState, ids []string, now time.Time) *model.
 }
 
 // RememberSizeWarning returns a copy of the state with LastSizeWarningAt set
-// to now. A nil state starts fresh.
+// to now; a nil state starts fresh.
 func RememberSizeWarning(state *model.NotifyState, now time.Time) *model.NotifyState {
 	next := &model.NotifyState{
 		Type:              model.TypeNotifyState,
@@ -171,8 +166,6 @@ func RememberSizeWarning(state *model.NotifyState, now time.Time) *model.NotifyS
 	return next
 }
 
-// formatDuration formats a duration in seconds as m:ss or h:mm:ss. Non-
-// positive durations yield an empty string.
 func formatDuration(seconds int) string {
 	if seconds <= 0 {
 		return ""

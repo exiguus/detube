@@ -20,15 +20,14 @@ const (
 	CommandImport  = "import"
 )
 
-// minPort and maxPort bound the valid PORT range.
 const (
 	minPort = 1
 	maxPort = 65535
 )
 
-// Validate checks the settings the given command actually uses and returns
-// all problems joined into one error, so the command fails before any work
-// begins. Unknown commands return nil so the usage error takes precedence.
+// Validate checks the settings the given command uses and joins all problems
+// into one error. Unknown commands return nil so the usage error takes
+// precedence.
 func (c Config) Validate(command string) error {
 	var errs []error
 	switch command {
@@ -51,7 +50,6 @@ func (c Config) Validate(command string) error {
 	return errors.Join(errs...)
 }
 
-// validateWeb checks the HTTP server settings (serve command).
 func (c Config) validateWeb() []error {
 	var errs []error
 	port, err := strconv.Atoi(c.Web.Port)
@@ -65,8 +63,8 @@ func (c Config) validateWeb() []error {
 	return errs
 }
 
-// validateArchive checks the settings the archive command relies on: the URL
-// list file must be readable and the yt-dlp binary must be found in PATH.
+// validateArchive checks the URL list file exists (not a directory) and
+// yt-dlp is in PATH; other read failures surface on the subsequent load.
 func (c Config) validateArchive() []error {
 	var errs []error
 	info, err := os.Stat(c.Archive.URLFile)
@@ -81,9 +79,8 @@ func (c Config) validateArchive() []error {
 	return errs
 }
 
-// validateNotify checks the settings the notify command relies on: the
-// Telegram bot credentials must be set and the base URL must be absolute
-// (the digest links to the local video pages).
+// validateNotify checks the Telegram credentials and the base URL (the digest
+// links to the local video pages).
 func (c Config) validateNotify() []error {
 	var errs []error
 	if c.Notify.Token == "" {
@@ -99,9 +96,8 @@ func (c Config) validateNotify() []error {
 	return errs
 }
 
-// validateImport checks the Miniflux credentials and the optional URL file
-// used by the import command. A missing URL file is valid so the first import
-// can create it; an existing directory or other stat failure is not.
+// validateImport checks the Miniflux credentials and the URL file; a missing
+// URL file is valid so the first import can create it.
 func (c Config) validateImport() []error {
 	var errs []error
 	if strings.TrimSpace(c.Miniflux.URL) == "" {
@@ -122,7 +118,7 @@ func (c Config) validateImport() []error {
 }
 
 // validateMinifluxURL checks the API base without echoing its value, which
-// may identify a private Miniflux instance or contain user information.
+// may identify a private instance or contain user information.
 func validateMinifluxURL(rawURL string) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Host == "" || parsed.User != nil ||
@@ -133,8 +129,6 @@ func validateMinifluxURL(rawURL string) error {
 	return nil
 }
 
-// validateImportURLFile allows a missing file but rejects an existing
-// directory or a path that cannot be inspected.
 func validateImportURLFile(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("DETUBE_URL_FILE must not be empty for the import command")
@@ -152,8 +146,8 @@ func validateImportURLFile(path string) error {
 	return nil
 }
 
-// validateBaseURL checks that the public base URL is an absolute http(s)
-// URL; OpenGraph tags and links break silently otherwise.
+// validateBaseURL requires an absolute http(s) URL; OpenGraph tags and links
+// break silently otherwise.
 func validateBaseURL(baseURL string) error {
 	parsed, err := url.Parse(baseURL)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
@@ -162,8 +156,6 @@ func validateBaseURL(baseURL string) error {
 	return nil
 }
 
-// commandUsesWeb reports whether the command serves or builds web content
-// and therefore cares about the web settings.
 func commandUsesWeb(command string) bool {
 	switch command {
 	case CommandServe, CommandSitegen, CommandRun, CommandNotify:
@@ -173,7 +165,6 @@ func commandUsesWeb(command string) bool {
 	}
 }
 
-// warnValue builds a fallback warning for one invalid environment value.
 func warnValue(key, raw string) error {
 	return fmt.Errorf("%s=%q is invalid, falling back to the default", key, strings.TrimSpace(raw))
 }

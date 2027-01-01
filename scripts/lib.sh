@@ -1,23 +1,37 @@
-# Shared helpers for the detube host cron scripts. Source this file from
-# the job scripts; do not execute it directly.
+# Shared cron helpers.
 # shellcheck shell=bash
 
-# detube_project_root changes into the compose project directory (the
-# parent of the scripts directory) so docker compose finds
-# docker-compose.yml and the gitignored .env file. Exits the script when the
-# directory does not exist: running compose from the wrong directory would
-# target the wrong project.
+# Run Compose from the project root.
 detube_project_root() {
     cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 }
 
-# detube_lock takes the named job lock non-blocking and exits 0 when
-# another run already holds it, so overlapping cron jobs never run twice.
+# Take a non-blocking shared lock; skip if held. DETUBE_LOCK_DIR is for tests.
 detube_lock() {
-    local job_name="$1"
-    exec 9>"/tmp/detube-${job_name}.lock"
+    local lock_name="$1"
+    local lock_dir="${DETUBE_LOCK_DIR:-/tmp}"
+    exec 9>"${lock_dir}/detube-${lock_name}.lock"
     if ! flock -n 9; then
-        echo "detube ${job_name}: lock held by another run; skipping" >&2
+        echo "detube: lock '${lock_name}' held by another run; skipping" >&2
         exit 0
+    fi
+}
+
+# Log lifecycle and preserve the command exit status.
+detube_compose_run() {
+    if [[ $# -eq 0 ]]; then
+        printf 'detube: no command specified\n' >&2
+        return 2
+    fi
+    local command="$1"
+    shift
+    local status
+    printf 'detube: starting %s\n' "$command"
+    if docker compose run --rm --no-deps detube "$command" "$@"; then
+        printf 'detube: %s finished successfully\n' "$command"
+    else
+        status=$?
+        printf 'detube: %s failed (exit %d)\n' "$command" "$status" >&2
+        return "$status"
     fi
 }

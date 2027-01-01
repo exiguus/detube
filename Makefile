@@ -1,8 +1,13 @@
-.PHONY: all lint test fuzz build docker secrets-scan run data-dir docker-run docker-run-direct
+.PHONY: all lint test race coverage benchmark scripts-check fuzz build docker-build secrets-scan
+.PHONY: run data-dir docker-run docker-run-direct logs
 .PHONY: archive sitegen pipeline notify import
 
-# Default: run lint, tests, secret scan and build
-all: lint test secrets-scan build
+COVERAGE_MIN ?= 85.0
+BENCH_TIME ?= 1s
+PORT ?= 8080
+BIND_ADDRESS ?= 127.0.0.1
+
+all: lint test race scripts-check coverage secrets-scan build
 
 lint:
 	golangci-lint run ./...
@@ -10,68 +15,70 @@ lint:
 test:
 	go test ./... -v
 
-# Fuzz each parser target briefly. The seed corpora always run with
-# make test; this target additionally mutates inputs for the given time.
-# go test accepts only one -fuzz pattern per run, hence one line per target.
-# Longer session: go test ./internal/urls/ -fuzz=FuzzClassify -fuzztime=10m
+race:
+	go test -race -count=1 ./...
+
+coverage:
+	@mkdir -p bin
+	go test -count=1 -coverpkg=./... -coverprofile=bin/coverage.out ./...
+	@go tool cover -func=bin/coverage.out
+	@total="$$(go tool cover -func=bin/coverage.out | awk '/^total:/ {print $$3}')"; \
+	printf 'coverage gate: %s (minimum %s%%)\n' "$$total" "$(COVERAGE_MIN)"; \
+	awk -v got="$$total" -v min="$(COVERAGE_MIN)" 'BEGIN { if ((got+0) < (min+0)) exit 1 }'
+
+benchmark:
+	go test -run '^$$' -bench . -benchtime=$(BENCH_TIME) -benchmem ./...
+
+scripts-check:
+	@for script in scripts/*.sh; do bash -n "$$script"; done
+	shellcheck -x -P scripts scripts/*.sh
+	./scripts/scripts_test.sh
+
 fuzz:
 	go test ./internal/urls/ -run=FuzzClassify -fuzz=FuzzClassify -fuzztime=30s
 	go test ./internal/storage/ -run=FuzzSplitMarkdown -fuzz=FuzzSplitMarkdown -fuzztime=30s
+	go test ./internal/storage/ -run=FuzzSanitizeName -fuzz=FuzzSanitizeName -fuzztime=30s
 	go test ./internal/ytdlp/ -run=FuzzParseInfoJSON -fuzz=FuzzParseInfoJSON -fuzztime=30s
 
-# Scan git history for accidentally committed secrets.
-# Install: go install github.com/zricethezav/gitleaks/v8@latest
 secrets-scan:
-	@command -v gitleaks >/dev/null 2>&1 || { echo "gitleaks not installed: go install github.com/zricethezav/gitleaks/v8@latest"; exit 1; }
+	@command -v gitleaks >/dev/null 2>&1 || { echo "gitleaks not installed: go install github.com/zricethezav/gitleaks/v8@v8.30.1"; exit 1; }
 	gitleaks detect --source . --redact --verbose
 
-# Build the local binary for quick local runs
 build:
 	[ -d bin ] || mkdir bin
 	CGO_ENABLED=0 GOOS=$(shell go env GOOS) GOARCH=$(shell go env GOARCH) \
 		go build -trimpath -ldflags="-s -w" -o bin/detube ./cmd/detube
 
-# Build the Docker image (uses Dockerfile at project root)
 docker-build:
-	# Build a local image for the host platform.
-	docker build -t detube:local .
+	docker build -t detube:latest .
 
-# Create the host data directory mounted into the container at /data.
-# Run once before the first docker compose up; the directory is owned by
-# your user, which must match the container UID (1000, see Dockerfile).
 data-dir:
 	mkdir -p data
 
-# Run docker-compose for local testing (builds images as needed).
-# Compose reads the gitignored .env automatically (env_file + ${PORT}).
 docker-run: data-dir
 	docker compose up --build
 
-# Run the image directly with .env injected at runtime (alternative to compose).
-# Adjust the port mapping to the PORT value in .env.
 docker-run-direct: docker-build data-dir
-	docker run --rm --env-file .env -e DETUBE_DATA_DIR=/data \
-		-v "$(CURDIR)/data:/data" -p 8082:8082 detube:local
+	docker run --rm --env-file .env -e DETUBE_DATA_DIR=/data -e PORT="$(PORT)" \
+		-v "$(CURDIR)/data:/data" -p "$(BIND_ADDRESS):$(PORT):$(PORT)" detube:latest
 
-# One-shot jobs against the compose service (same commands the host cron
-# scripts in scripts/ run). Require the image to be built (make docker-build
-# or docker compose build).
+logs:
+	docker compose logs -f detube
+
 archive:
-	docker compose run --rm --no-deps detube archive
+	./scripts/compose-run.sh archive
 
 sitegen:
-	docker compose run --rm --no-deps detube sitegen
+	./scripts/compose-run.sh sitegen
 
 pipeline:
-	docker compose run --rm --no-deps detube run
+	./scripts/compose-run.sh run
 
 notify:
-	docker compose run --rm --no-deps detube notify
+	./scripts/compose-run.sh notify
 
-# Use the host wrapper so manual and cron imports share the same flock.
 import:
 	./scripts/miniflux-import.sh
 
-# Run the locally-built binary (builds it first if needed)
 run: build
 	./bin/detube

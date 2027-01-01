@@ -6,7 +6,6 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    # Weekly long fuzzing run of all targets (Mondays 03:00 UTC).
     - cron: "0 3 * * 1"
   workflow_dispatch:
     inputs:
@@ -24,8 +23,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Manual dispatch input wins; the weekly schedule fuzzes longer,
-  # push and pull request runs are short smoke runs.
   FUZZ_TIME: ${{ inputs.fuzz_time || (github.event_name == 'schedule' && '5m' || '30s') }}
 
 jobs:
@@ -34,7 +31,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
-      # One crashing target must not cancel the others.
       fail-fast: false
       matrix:
         include:
@@ -42,6 +38,8 @@ jobs:
             target: FuzzClassify
           - pkg: ./internal/storage/
             target: FuzzSplitMarkdown
+          - pkg: ./internal/storage/
+            target: FuzzSanitizeName
           - pkg: ./internal/ytdlp/
             target: FuzzParseInfoJSON
     steps:

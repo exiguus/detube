@@ -1,6 +1,4 @@
-// Package miniflux imports YouTube URLs exposed by Miniflux feed
-// subscriptions. It uses the Miniflux REST API with an API token and leaves
-// downloading to the normal archive command.
+// Package miniflux imports YouTube URLs from Miniflux feed subscriptions.
 package miniflux
 
 import (
@@ -18,7 +16,6 @@ import (
 )
 
 const (
-	// MaxImportURLs is the maximum number of new URLs one import may append.
 	MaxImportURLs = 10
 
 	feedsPath           = "/v1/feeds"
@@ -36,8 +33,8 @@ type Feed struct {
 	SiteURL string `json:"site_url"`
 }
 
-// ImportResult describes one Miniflux import. Skipped counts feeds without a
-// usable YouTube URL plus distinct candidates rejected by the URL-file append.
+// ImportResult describes one Miniflux import; Skipped counts feeds without a
+// usable YouTube URL plus candidates rejected by the URL-file append.
 type ImportResult struct {
 	Added    int
 	Deferred int
@@ -51,8 +48,8 @@ type Client struct {
 	client  *http.Client
 }
 
-// NewClient returns a Miniflux API client. The API key is sent only in the
-// X-Auth-Token header and is never included in logs or request URLs.
+// NewClient returns a Miniflux API client; the API key is sent only in the
+// X-Auth-Token header, never in logs or request URLs.
 func NewClient(baseURL, apiKey string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
@@ -66,7 +63,6 @@ func NewClient(baseURL, apiKey string) *Client {
 	}
 }
 
-// Feeds fetches all feed subscriptions visible to the API key.
 func (c *Client) Feeds(ctx context.Context) ([]Feed, error) {
 	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+feedsPath, nil)
 	if reqErr != nil {
@@ -96,8 +92,8 @@ func (c *Client) Feeds(ctx context.Context) ([]Feed, error) {
 	return feeds, nil
 }
 
-// Import fetches Miniflux feeds and appends at most limit new YouTube URLs to
-// urlFile. It does not invoke yt-dlp or otherwise start an archive run.
+// Import appends at most limit new YouTube URLs from the feeds to urlFile; it
+// does not start an archive run.
 func Import(ctx context.Context, client *Client, urlFile string, limit int) (ImportResult, error) {
 	result := ImportResult{Added: 0, Deferred: 0, Skipped: 0}
 	if client == nil {
@@ -123,10 +119,9 @@ func Import(ctx context.Context, client *Client, urlFile string, limit int) (Imp
 	return result, nil
 }
 
-// ExtractYouTubeURLs returns at most one usable YouTube URL per feed. The
-// feed's site URL is preferred; its feed URL is used as a fallback. YouTube
-// videos.xml feed URLs are converted to their channel, user or playlist page
-// instead of importing the XML endpoint itself.
+// ExtractYouTubeURLs returns at most one usable YouTube URL per feed (site
+// URL preferred, feed URL as fallback); videos.xml feed URLs are converted
+// to their channel, user or playlist page.
 func ExtractYouTubeURLs(feeds []Feed) []string {
 	extracted := make([]string, 0, len(feeds))
 	for _, feed := range feeds {
@@ -142,7 +137,6 @@ func ExtractYouTubeURLs(feeds []Feed) []string {
 	return extracted
 }
 
-// youtubeCandidate converts one feed field to a usable YouTube URL.
 func youtubeCandidate(rawURL string) (string, bool) {
 	parsed, err := parseFeedURL(rawURL)
 	if err != nil || parsed.User != nil || !isYouTubeHost(parsed.Hostname()) {
@@ -193,15 +187,14 @@ func parseFeedURL(rawURL string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// isYouTubeHost reports whether host belongs to YouTube or youtu.be.
 func isYouTubeHost(host string) bool {
 	host = strings.ToLower(host)
 	return host == "youtube.com" || strings.HasSuffix(host, ".youtube.com") ||
 		host == "youtu.be" || strings.HasSuffix(host, ".youtu.be")
 }
 
-// convertYouTubeFeed converts YouTube's XML feed endpoint to a normal page
-// URL that detube's existing classifier and yt-dlp runner understand.
+// convertYouTubeFeed converts YouTube's XML feed endpoint to a page URL the
+// classifier and yt-dlp runner understand.
 func convertYouTubeFeed(feedURL *url.URL) (*url.URL, bool) {
 	query := feedURL.Query()
 	converted := &url.URL{Scheme: "https", Host: "www.youtube.com"}
@@ -241,12 +234,10 @@ type requestError struct {
 	cause error
 }
 
-// Error returns a safe message without the Miniflux URL, hostname or port.
 func (e *requestError) Error() string {
 	return "request failed (network details suppressed)"
 }
 
-// Unwrap returns the original cause for programmatic error inspection.
 func (e *requestError) Unwrap() error {
 	return e.cause
 }

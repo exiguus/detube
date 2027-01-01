@@ -1,5 +1,4 @@
-// Package detube provides the HTTP server startup logic. Command dispatch,
-// configuration loading and logging setup live in internal/cli.
+// Package detube provides the HTTP server startup logic.
 package detube
 
 import (
@@ -27,14 +26,10 @@ const (
 	cleanupInterval   = 5 * time.Minute
 )
 
-// Run starts the HTTP server with the given configuration and blocks until
-// an interrupt or SIGTERM arrives (or the server fails), then shuts down
-// gracefully. Configuration loading and logger setup are the caller's job.
-//
-// The server deliberately has no WriteTimeout: video streaming responses
-// must not be cut off mid-download.
+// Run starts the HTTP server and blocks until interrupt, SIGTERM or server
+// failure, then shuts down gracefully. WriteTimeout is deliberately zero:
+// video streaming responses must not be cut off mid-download.
 func Run(cfg config.Config, logger *slog.Logger) error {
-	// initialize rate limiter from configuration
 	limiter := ratelimit.NewManager(cfg.Web.RateLimitRPS, cfg.Web.RateLimitBurst)
 	stopCleanup := make(chan struct{})
 	defer close(stopCleanup)
@@ -72,7 +67,6 @@ func Run(cfg config.Config, logger *slog.Logger) error {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	// call cancel before possible exit to ensure resources are released
 	defer cancel()
 	if derr := srv.Shutdown(ctx); derr != nil {
 		return fmt.Errorf("server shutdown: %w", derr)
@@ -81,17 +75,11 @@ func Run(cfg config.Config, logger *slog.Logger) error {
 	return nil
 }
 
-// newMux builds the request handler tree: the health and status endpoints,
-// the generated static website at the root path and the archived media
-// files below /media/.
 func newMux(cfg config.Config, limiter *ratelimit.Manager, logger *slog.Logger) *http.ServeMux {
 	mux := http.NewServeMux()
-	// pass logger to handler for request-level logging
 	handler.Register(mux, limiter, cfg.Web.TrustedProxies, logger)
 	store := storage.New(cfg.DataDir)
-	// serve the generated static website at the root path
 	handler.RegisterStatic(mux, store.SiteDir())
-	// serve the archived media files below /media/
 	handler.RegisterMedia(mux, store.MediaDir())
 	return mux
 }

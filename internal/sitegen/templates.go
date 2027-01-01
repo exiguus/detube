@@ -7,7 +7,6 @@ import (
 	"github.com/exiguus/detube/internal/model"
 )
 
-// pageBase carries the data every page shares.
 type pageBase struct {
 	Title     string
 	Generated string
@@ -17,7 +16,6 @@ type pageBase struct {
 	OGURL     string
 }
 
-// indexPage is the landing page: newest videos, channels and other videos.
 type indexPage struct {
 	pageBase
 	Channels    []channelRow
@@ -28,8 +26,6 @@ type indexPage struct {
 	OtherCount  int
 }
 
-// channelPage is one channel page: the newest video with an inline preview,
-// all other videos listed and linked.
 type channelPage struct {
 	pageBase
 	Channel     channelRow
@@ -38,8 +34,6 @@ type channelPage struct {
 	Videos      []videoRow
 }
 
-// videoPage is one video page with the player, metadata and channel
-// navigation.
 type videoPage struct {
 	pageBase
 	Video       videoRow
@@ -48,8 +42,6 @@ type videoPage struct {
 	Older       *videoRow
 }
 
-// statsPage is the statistics page: current usage and limits, the last
-// archive run, archive totals and per-channel statistics.
 type statsPage struct {
 	pageBase
 	Archive           *model.RunStatus
@@ -64,7 +56,6 @@ type statsPage struct {
 	Channels          []channelRow
 }
 
-// parseTemplates parses the page templates.
 func parseTemplates() (*template.Template, error) {
 	functions := template.FuncMap{"plural": plural}
 	tmpl, err := template.New("detube").Funcs(functions).Parse(templateSource)
@@ -74,9 +65,9 @@ func parseTemplates() (*template.Template, error) {
 	return tmpl, nil
 }
 
-// templateSource holds all page templates. All links are site-absolute
-// paths: the HTTP server serves the site at / and the media files at
-// /media/, so pages only work when served from the server root.
+// templateSource holds all page templates. Links are site-absolute: the
+// server serves the site at / and media at /media/, so pages only work when
+// served from the server root.
 const templateSource = `{{ define "head" }}<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -213,7 +204,6 @@ const templateSource = `{{ define "head" }}<!DOCTYPE html>
 // robotsTXT forbids all crawlers: the archive is private.
 const robotsTXT = "User-agent: *\nDisallow: /\n"
 
-// styleCSS is the shared stylesheet of the generated site (dark theme).
 const styleCSS = `:root {
   --bg: #14161a;
   --fg: #e8e6e3;

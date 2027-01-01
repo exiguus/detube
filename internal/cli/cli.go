@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -59,7 +60,7 @@ Configuration is read from the environment and the gitignored .env file
 )
 
 // unknownCommandError marks an unrecognized subcommand so Main can print
-// the usage text and exit with a usage error code.
+// usage and exit with a usage error code.
 type unknownCommandError struct {
 	Command string
 }
@@ -68,12 +69,18 @@ func (e *unknownCommandError) Error() string {
 	return fmt.Sprintf("unknown command %q", e.Command)
 }
 
-// Main is the entrypoint of the detube executable. It loads the dotenv
-// file and the configuration, then runs the requested subcommand (serve by
-// default). It returns the process exit code.
+// Main is the entrypoint of the detube executable; it returns the process
+// exit code.
 func Main(args []string) int {
-	logger := newLogger()
-	loadEnvFile(logger)
+	return mainWithLogWriter(args, os.Stdout)
+}
+
+func mainWithLogWriter(args []string, logWriter io.Writer) int {
+	envFile, envErr := loadEnvFile()
+	logger := newLoggerWithWriter(logWriter)
+	if envErr != nil {
+		logger.Warn("failed to load env file", slog.String("path", envFile), slog.Any("err", envErr))
+	}
 
 	cfg := config.Load()
 
@@ -92,6 +99,7 @@ func Main(args []string) int {
 	store := storage.New(cfg.DataDir)
 	logConfigWarnings(ctx, command, logger)
 	started := time.Now()
+	logger.InfoContext(ctx, "command started", slog.String("command", command))
 	runErr := runCommand(ctx, command, cfg, store, logger, started)
 	for _, file := range store.CorruptFiles() {
 		logger.WarnContext(ctx, "quarantined corrupt markdown file",
@@ -101,18 +109,15 @@ func Main(args []string) int {
 	return finishCommand(ctx, store, logger, result, time.Now)
 }
 
-// commandResult bundles the outcome of one dispatched command for
-// finishCommand.
 type commandResult struct {
 	Command string
 	Err     error
 	Started time.Time
 }
 
-// finishCommand records the outcome of a finished command and returns the
-// process exit code: it writes the run status file (except for usage
-// errors) and logs failures. Status writing is best effort — it never
-// changes the exit code.
+// finishCommand writes the run status file (except for usage errors), logs
+// the outcome and returns the exit code; status writing is best effort and
+// never changes the exit code.
 func finishCommand(
 	ctx context.Context,
 	store *storage.Store,
@@ -120,24 +125,39 @@ func finishCommand(
 	result commandResult,
 	now func() time.Time,
 ) int {
+	finished := now()
+	duration := finished.Sub(result.Started)
 	var usageErr *unknownCommandError
 	if errors.As(result.Err, &usageErr) {
+		logCommandFailure(ctx, logger, result, duration)
 		fmt.Fprintf(os.Stderr, "%v\n\n", result.Err)
 		fmt.Fprint(os.Stderr, usageText)
 		return exitUsage
 	}
-	writeRunStatus(ctx, store, logger, result, now())
+	writeRunStatus(ctx, store, logger, result, finished)
 	if result.Err == nil {
+		logger.InfoContext(ctx, "command finished",
+			slog.String("command", result.Command), slog.Duration("duration", duration))
 		return exitOK
 	}
-	logger.ErrorContext(ctx, "command failed",
-		slog.String("command", result.Command), slog.Any("err", result.Err))
+	logCommandFailure(ctx, logger, result, duration)
 	return exitError
 }
 
-// writeRunStatus saves the outcome of a command as status.md in the data
-// directory so failed cron runs stay visible after the fact. Write failures
-// are logged and otherwise ignored: observability must not break the work.
+func logCommandFailure(
+	ctx context.Context,
+	logger *slog.Logger,
+	result commandResult,
+	duration time.Duration,
+) {
+	logger.ErrorContext(ctx, "command failed",
+		slog.String("command", result.Command), slog.Any("err", result.Err),
+		slog.Duration("duration", duration))
+}
+
+// writeRunStatus saves the command outcome as status.md so failed cron runs
+// stay visible; write failures are logged and ignored (observability must
+// not break the work).
 func writeRunStatus(
 	ctx context.Context,
 	store *storage.Store,
@@ -177,20 +197,14 @@ func writeRunStatus(
 	}
 }
 
-// logConfigWarnings logs configuration problems that do not stop the command
-// (silent fallbacks to defaults, invalid settings the command does not use)
-// as warnings, so misconfiguration stays visible without breaking the run.
 func logConfigWarnings(ctx context.Context, command string, logger *slog.Logger) {
 	for _, warning := range config.FallbackWarnings(command) {
 		logger.WarnContext(ctx, "configuration warning", slog.Any("err", warning))
 	}
 }
 
-// runCommand validates the configuration for the given command and then
-// dispatches it. Validation failures are returned like any other command
-// failure so they are recorded in status.md; archive/run validation failures
-// also update archive-status.md. Unknown commands pass validation and are
-// reported by dispatch as usage errors.
+// runCommand validates the configuration and dispatches the command;
+// archive/run validation failures also update archive-status.md.
 func runCommand(
 	ctx context.Context,
 	command string,
@@ -202,7 +216,7 @@ func runCommand(
 	if err := cfg.Validate(command); err != nil {
 		wrapped := fmt.Errorf("invalid configuration: %w", err)
 		if command == config.CommandArchive || command == config.CommandRun {
-			result := commandResult{Command: config.CommandArchive, Err: wrapped, Started: started}
+			result := commandResult{Command: command, Err: wrapped, Started: started}
 			writeArchiveStatus(ctx, store, logger, result, time.Now(), nil)
 		}
 		return wrapped
@@ -210,7 +224,6 @@ func runCommand(
 	return dispatch(ctx, command, cfg, store, logger)
 }
 
-// dispatch runs a single subcommand.
 func dispatch(
 	ctx context.Context,
 	command string,
@@ -239,10 +252,8 @@ func dispatch(
 	}
 }
 
-// runArchive downloads new videos for all URLs in the URL list file,
-// updates the markdown metadata and checks the total media size against the
-// configured cap (warning log + optional Telegram warning). It persists the
-// report before returning so a following sitegen step can render it.
+// runArchive runs one archive pass and persists the report so a following
+// sitegen step can render it.
 func runArchive(ctx context.Context, cfg config.Config, store *storage.Store, logger *slog.Logger) error {
 	started := time.Now()
 	report, err := executeArchive(ctx, cfg, store, logger)
@@ -251,7 +262,6 @@ func runArchive(ctx context.Context, cfg config.Config, store *storage.Store, lo
 	return err
 }
 
-// executeArchive performs one archive run and its best-effort size check.
 func executeArchive(
 	ctx context.Context,
 	cfg config.Config,
@@ -277,9 +287,8 @@ func executeArchive(
 	return report, nil
 }
 
-// writeArchiveStatus saves the last archive report separately from status.md
-// so sitegen and notify commands cannot erase it. Write failures are logged
-// and otherwise ignored: observability must not break the archive run.
+// writeArchiveStatus saves the archive report separately from status.md so
+// sitegen and notify cannot erase it; write failures are logged and ignored.
 func writeArchiveStatus(
 	ctx context.Context,
 	store *storage.Store,
@@ -314,7 +323,6 @@ func writeArchiveStatus(
 	}
 }
 
-// setArchiveReport copies the counters of one archive run into its status.
 func setArchiveReport(status *model.RunStatus, report *archiver.Report) {
 	if report == nil {
 		return
@@ -330,7 +338,6 @@ func setArchiveReport(status *model.RunStatus, report *archiver.Report) {
 	status.SkippedLines = report.SkippedLines
 }
 
-// archiveStatusBody renders the human-readable body of archive-status.md.
 func archiveStatusBody(status *model.RunStatus) string {
 	outcome := "ok"
 	if !status.OK {
@@ -352,8 +359,8 @@ func archiveStatusBody(status *model.RunStatus) string {
 		"- Skipped lines: " + strconv.Itoa(status.SkippedLines) + "\n"
 }
 
-// runSitegen generates the static website from the markdown data.
 func runSitegen(ctx context.Context, cfg config.Config, store *storage.Store, logger *slog.Logger) error {
+	logger.InfoContext(ctx, "site generation started", slog.String("dir", store.SiteDir()))
 	generator := sitegen.NewGenerator(store, logger, cfg.Web.BaseURL, sitegen.Limits{
 		MaxTotalSizeGB:    cfg.Archive.MaxTotalSizeGB,
 		MaxKeepPerChannel: cfg.Archive.MaxKeepPerChannel,
@@ -361,11 +368,9 @@ func runSitegen(ctx context.Context, cfg config.Config, store *storage.Store, lo
 	if err := generator.Generate(); err != nil {
 		return fmt.Errorf("generate site: %w", err)
 	}
-	logger.InfoContext(ctx, "site generated", slog.String("dir", store.SiteDir()))
 	return nil
 }
 
-// runPipeline runs the archive pipeline: archive, then sitegen.
 func runPipeline(ctx context.Context, cfg config.Config, store *storage.Store, logger *slog.Logger) error {
 	steps := []pipelineStep{
 		{name: "archive", run: func() error { return runArchive(ctx, cfg, store, logger) }},
@@ -374,22 +379,25 @@ func runPipeline(ctx context.Context, cfg config.Config, store *storage.Store, l
 	for _, step := range steps {
 		logger.InfoContext(ctx, "pipeline step started", slog.String("step", step.name))
 		if err := step.run(); err != nil {
+			logger.ErrorContext(ctx, "pipeline step failed",
+				slog.String("step", step.name), slog.Any("err", err))
 			return fmt.Errorf("pipeline step %s: %w", step.name, err)
 		}
+		logger.InfoContext(ctx, "pipeline step finished", slog.String("step", step.name))
 	}
 	logger.InfoContext(ctx, "pipeline finished")
 	return nil
 }
 
-// pipelineStep is a named step of the archive pipeline.
 type pipelineStep struct {
 	name string
 	run  func() error
 }
 
-// newLogger builds the application logger from the LOG_LEVEL environment
-// variable (debug, info, warn, error; default info).
-func newLogger() *slog.Logger {
+// newLoggerWithWriter builds the application logger from LOG_LEVEL (default
+// info); logs go to stdout by default so foreground runs and Docker logs show
+// them.
+func newLoggerWithWriter(writer io.Writer) *slog.Logger {
 	level := new(slog.LevelVar)
 	switch strings.ToLower(os.Getenv("LOG_LEVEL")) {
 	case logLevelDebug:
@@ -402,17 +410,19 @@ func newLogger() *slog.Logger {
 		level.Set(slog.LevelInfo)
 	}
 	options := &slog.HandlerOptions{Level: level, AddSource: false, ReplaceAttr: nil}
-	return slog.New(slog.NewTextHandler(os.Stderr, options))
+	return slog.New(slog.NewTextHandler(writer, options))
 }
 
-// loadEnvFile loads the dotenv file (ENV_FILE or .env). A missing file is
-// not an error; real environment variables take precedence.
-func loadEnvFile(logger *slog.Logger) {
+// loadEnvFile loads the dotenv file (ENV_FILE or .env); a missing file is
+// not an error. The caller creates the logger afterwards so LOG_LEVEL from
+// the file is honored.
+func loadEnvFile() (string, error) {
 	envFile := os.Getenv("ENV_FILE")
 	if envFile == "" {
 		envFile = config.DefaultEnvFile
 	}
 	if err := config.LoadDotEnv(envFile); err != nil {
-		logger.Warn("failed to load env file", slog.String("path", envFile), slog.Any("err", err))
+		return envFile, fmt.Errorf("load env file: %w", err)
 	}
+	return envFile, nil
 }

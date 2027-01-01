@@ -22,11 +22,9 @@ import (
 	"github.com/exiguus/detube/internal/storage"
 )
 
-// fakeScript is a fake yt-dlp binary for archiver tests. Listing mode
-// (--dump-single-json) emits a channel playlist; download mode creates media
-// files, info.json metadata and a thumbnail per video, honoring the download
-// archive file. URLs containing "badchannel" or "badvideo" fail. vid2 gets a
-// newer upload date than vid1 so pruning order is testable.
+// fakeScript is a fake yt-dlp binary for archiver tests. URLs containing
+// "badchannel" or "badvideo" fail; vid2 gets a newer upload date than vid1
+// so pruning order is testable.
 const fakeScript = `#!/bin/sh
 archive=""
 output=""
@@ -48,6 +46,13 @@ case "$url" in
 esac
 
 if [ "$dump" = "1" ]; then
+  case "$url" in
+    *unsafechannel*)
+      cat <<'JSON'
+{"id": "UC bad", "channel": "Unsafe Channel", "channel_id": "UC bad", "channel_url": "", "uploader": "Unsafe Channel", "uploader_id": "@unsafe", "webpage_url": "https://www.youtube.com/@unsafechannel/videos", "description": "", "thumbnails": [], "_type": "playlist", "entries": []}
+JSON
+      exit 0;;
+  esac
   cat <<'JSON'
 {"id": "UCfake", "channel": "Fake Channel", "channel_id": "UCfake", "channel_url": "https://www.youtube.com/channel/UCfake", "uploader": "Fake Channel", "uploader_id": "@fake", "webpage_url": "https://www.youtube.com/@fake/videos",
 "description": "Fake channel description.",
@@ -59,6 +64,10 @@ if [ "$dump" = "1" ]; then
 JSON
   exit 0
 fi
+
+case "$url" in
+  *unsafechannel*) echo "called" > unsafe-download-called; exit 1;;
+esac
 
 case "$output" in
   *channel_id*) dir="media/channels/UCfake"; ids="vid1 vid2"; playlist=1;;
@@ -92,14 +101,13 @@ fi
 exit 0
 `
 
-// fixedNow is the clock used in all archiver tests.
 func fixedNow() time.Time {
 	return time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
 }
 
-// writeSynced writes content to path (mode 0o755), syncing and closing the
-// file before returning: some filesystems otherwise return ETXTBSY ("text
-// file busy") when a just-written script is exec'ed immediately.
+// writeSynced writes content to path (mode 0o755), syncing and closing
+// before returning: some filesystems otherwise return ETXTBSY when a
+// just-written script is exec'ed immediately.
 func writeSynced(path, content string) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
 	if err != nil {
@@ -125,8 +133,7 @@ const (
 )
 
 // waitForExecutable works around transient ETXTBSY errors on filesystems
-// that briefly keep a just-written script busy. The warm-up listing exits
-// before creating media, and retries only the specific execution error.
+// that briefly keep a just-written script busy; it retries only that error.
 func waitForExecutable(path string) error {
 	var err error
 	for range execAttempts {
@@ -145,14 +152,12 @@ func waitForExecutable(path string) error {
 }
 
 // setup creates a temp data directory with the given URLs file content and
-// a fake yt-dlp binary, and returns the archive config and store. Delays and
-// pruning are disabled by default; tests enable them explicitly.
+// a fake yt-dlp binary. Delays and pruning are disabled by default.
 func setup(t *testing.T, urlsContent string) (config.ArchiveConfig, *storage.Store, string) {
 	t.Helper()
 	return setupWithAvatar(t, urlsContent, "")
 }
 
-// setupWithAvatar is setup with an avatar URL injected into the fake listing.
 func setupWithAvatar(
 	t *testing.T,
 	urlsContent string,
@@ -188,8 +193,6 @@ const goodURLs = "# comment\n" +
 	"\n" +
 	"https://www.youtube.com/watch?v=vid3\n"
 
-// runGoodArchive executes one archive run over the good URLs and returns
-// the report, store and data directory.
 func runGoodArchive(t *testing.T) (*archiver.Report, *storage.Store, string) {
 	t.Helper()
 	cfg, store, dataDir := setup(t, goodURLs)
@@ -218,12 +221,10 @@ func TestArchiveReport(t *testing.T) {
 		t.Errorf("deferred=%d pruned=%d, want 0/0", report.ChannelsDeferred, report.VideosPruned)
 	}
 
-	// The default yt-dlp.conf must have been written.
 	if _, serr := os.Stat(store.ConfPath()); serr != nil {
 		t.Errorf("default yt-dlp.conf missing: %v", serr)
 	}
 
-	// Download archive file.
 	data, err := os.ReadFile(store.ArchivePath())
 	if err != nil {
 		t.Fatalf("read archive file: %v", err)
@@ -417,9 +418,8 @@ func TestArchiveMediaFiles(t *testing.T) {
 func TestArchiveSkipsPlaylistMetafiles(t *testing.T) {
 	t.Parallel()
 	_, store, _ := runGoodArchive(t)
-	// The fake yt-dlp writes playlist-level metafiles (UCfake.info.json with
-	// _type "playlist", UCfake.jpg) like real yt-dlp; they must not become
-	// video metadata.
+	// The fake yt-dlp writes playlist-level metafiles like real yt-dlp; they
+	// must not become video metadata.
 	pseudo, _, err := store.LoadVideo("UCfake")
 	if err != nil {
 		t.Fatalf("load video: %v", err)
@@ -460,7 +460,6 @@ func TestArchiveHealsMissingMedia(t *testing.T) {
 	if _, err := runner.Run(context.Background()); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
-	// Delete a media file: the next run must re-queue and restore it.
 	missing := filepath.Join(dataDir, "media/channels/UCfake/vid1.mp4")
 	if err := os.Remove(missing); err != nil {
 		t.Fatalf("remove media file: %v", err)
@@ -518,7 +517,6 @@ func TestArchiveContinuesAfterFailures(t *testing.T) {
 	if report.Channels != 2 || report.OtherURLs != 2 {
 		t.Errorf("channels=%d other=%d, want 2/2", report.Channels, report.OtherURLs)
 	}
-	// The good URLs were still processed.
 	if report.VideosNew != 3 {
 		t.Errorf("videos new = %d, want 3", report.VideosNew)
 	}
@@ -592,7 +590,6 @@ func TestArchivePrunesOldestBeyondKeepLimit(t *testing.T) {
 	if !strings.Contains(string(data), "youtube vid1") {
 		t.Errorf("pruned video ID missing from download archive: %q", data)
 	}
-	// The channel count reflects the pruned archive.
 	channel, _, cerr := store.LoadChannel("UCfake")
 	if cerr != nil {
 		t.Fatalf("load channel: %v", cerr)
@@ -601,7 +598,6 @@ func TestArchivePrunesOldestBeyondKeepLimit(t *testing.T) {
 		t.Errorf("channel video count = %+v, want 1", channel)
 	}
 
-	// A second run must not re-download or re-prune anything.
 	second, serr := runner.Run(context.Background())
 	if serr != nil {
 		t.Fatalf("second run: %v", serr)
@@ -655,7 +651,6 @@ func TestArchivePausesBetweenEntries(t *testing.T) {
 	if _, err := runner.Run(context.Background()); err != nil {
 		t.Fatalf("archive run: %v", err)
 	}
-	// Two URL entries: exactly one pause of 7 seconds between them.
 	if len(delays) != 1 || delays[0] != 7*time.Second {
 		t.Errorf("delays = %v, want exactly one 7s pause", delays)
 	}

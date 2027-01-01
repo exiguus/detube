@@ -13,10 +13,9 @@ import (
 	"github.com/exiguus/detube/internal/storage"
 )
 
-// runNotify sends the daily Telegram digest: the newest archived videos
-// that have not been notified yet (DETUBE_TELEGRAM_NEWEST, default 3).
-// When nothing is new, no message is sent. Telegram or state failures fail
-// the command (recorded in status.md) — sending is the command's purpose.
+// runNotify sends the daily Telegram digest of the newest not-yet-notified
+// videos; Telegram or state failures fail the command — sending is its
+// purpose.
 func runNotify(ctx context.Context, cfg config.Config, store *storage.Store, logger *slog.Logger) error {
 	sender := notify.NewSender(cfg.Notify, logger)
 	if !sender.Configured() {
@@ -49,11 +48,9 @@ func runNotify(ctx context.Context, cfg config.Config, store *storage.Store, log
 	return nil
 }
 
-// checkArchiveSize compares the total downloaded media size with the
-// configured cap (DETUBE_MAX_TOTAL_SIZE_GB). Above the cap it logs a
-// warning and sends a Telegram warning when Telegram is configured — at
-// most once per 24 hours. All failures are logged and never fail the
-// archive run: observability must not break the work.
+// checkArchiveSize warns (log plus optional Telegram, at most once per 24h)
+// when the media size exceeds the cap; failures are logged and never fail
+// the archive run.
 func checkArchiveSize(
 	ctx context.Context,
 	cfg config.Config,

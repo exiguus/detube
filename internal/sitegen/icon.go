@@ -1,7 +1,5 @@
-// Site icons, generated deterministically at sitegen time: an accent square
-// with a white play-button triangle, matching the video archive theme.
-// Generating instead of committing binary files keeps every change a
-// reviewable git diff and the output reproducible.
+// Site icons are generated deterministically at sitegen time instead of
+// committed as binaries, keeping changes reviewable and output reproducible.
 package sitegen
 
 import (
@@ -46,7 +44,6 @@ const (
 	bgBlue    = 0x49
 	fgChannel = 0xff
 
-	// ICO container fields.
 	icoType      = 1
 	icoPlanes    = 1
 	icoBitCount  = 32
@@ -54,8 +51,8 @@ const (
 	icoEntryLen  = 16
 )
 
-// writeIcons generates favicon.ico, favicon.png and apple-touch-icon.png in
-// the site root; every page's head links them.
+// writeIcons generates the icon files in the site root; every page's head
+// links them.
 func (g *Generator) writeIcons() error {
 	ico, err := buildICO()
 	if err != nil {
@@ -78,7 +75,7 @@ func (g *Generator) writeIcons() error {
 		{name: appleTouchFileName, data: touchIcon},
 	}
 	for _, file := range files {
-		path := filepath.Join(g.store.SiteDir(), file.name)
+		path := filepath.Join(g.siteDir(), file.name)
 		if werr := os.WriteFile(path, file.data, filePerm); werr != nil {
 			return fmt.Errorf("write %s: %w", path, werr)
 		}
@@ -96,7 +93,6 @@ func renderPNG(size int, rounded bool) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// drawIcon renders the accent background and the white play triangle.
 func drawIcon(size int, rounded bool) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	background := color.RGBA{R: bgRed, G: bgGreen, B: bgBlue, A: fgChannel}
@@ -113,7 +109,6 @@ func drawIcon(size int, rounded bool) *image.RGBA {
 	return img
 }
 
-// fillBackground fills the icon with col, optionally rounding the corners.
 func fillBackground(img *image.RGBA, col color.RGBA, rounded bool) {
 	side := float64(img.Bounds().Dx())
 	radius := side / cornerDivisor
@@ -125,8 +120,6 @@ func fillBackground(img *image.RGBA, col color.RGBA, rounded bool) {
 	})
 }
 
-// insideRoundedSquare reports whether the point lies inside the square of
-// the given side length with the given corner radius.
 func insideRoundedSquare(pointX, pointY, side, radius float64) bool {
 	half := side / halfDivisor
 	deltaX := math.Abs(pointX-half) - (half - radius)
@@ -137,7 +130,6 @@ func insideRoundedSquare(pointX, pointY, side, radius float64) bool {
 	return deltaX*deltaX+deltaY*deltaY <= radius*radius
 }
 
-// forEachPixel calls fn with the coordinates of every pixel of img.
 func forEachPixel(img *image.RGBA, fn func(pointX, pointY float64)) {
 	bounds := img.Bounds()
 	for posY := bounds.Min.Y; posY < bounds.Max.Y; posY++ {
@@ -147,8 +139,6 @@ func forEachPixel(img *image.RGBA, fn func(pointX, pointY float64)) {
 	}
 }
 
-// fillTriangle sets every pixel inside the triangle defined by its three
-// corners to col.
 func fillTriangle(
 	img *image.RGBA,
 	x1, y1, x2, y2, x3, y3 float64,
@@ -161,8 +151,8 @@ func fillTriangle(
 	})
 }
 
-// insideTriangle reports whether the point lies inside the triangle defined
-// by its three corners (barycentric sign test).
+// insideTriangle reports whether the point lies inside the triangle
+// (barycentric sign test).
 func insideTriangle(pointX, pointY, x1, y1, x2, y2, x3, y3 float64) bool {
 	d1 := edgeSign(pointX, pointY, x1, y1, x2, y2)
 	d2 := edgeSign(pointX, pointY, x2, y2, x3, y3)
@@ -172,8 +162,6 @@ func insideTriangle(pointX, pointY, x1, y1, x2, y2, x3, y3 float64) bool {
 	return !hasNeg || !hasPos
 }
 
-// edgeSign returns the signed side of the edge (x1,y1)-(x2,y2) the point
-// lies on.
 func edgeSign(pointX, pointY, x1, y1, x2, y2 float64) float64 {
 	return (pointX-x2)*(y1-y2) - (x1-x2)*(pointY-y2)
 }
@@ -210,8 +198,6 @@ func buildICO() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// icoEntry builds one ICO directory entry for a PNG image of the given size.
-//
 //nolint:gosec // G115: ICO fields are fixed-width by format; sizes and offsets are bounded by construction (< 4MB).
 func icoEntry(size, dataLen, offset int) []byte {
 	entry := make([]byte, icoEntryLen)

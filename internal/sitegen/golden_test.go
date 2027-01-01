@@ -46,7 +46,6 @@ func TestGoldenSite(t *testing.T) {
 	compareDirs(t, golden, generated)
 }
 
-// copyDir copies the content of src into dst (dst is created).
 func copyDir(t *testing.T, src, dst string) {
 	t.Helper()
 	err := filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
@@ -72,7 +71,6 @@ func copyDir(t *testing.T, src, dst string) {
 	}
 }
 
-// compareDirs compares two directory trees byte-for-byte.
 func compareDirs(t *testing.T, want, got string) {
 	t.Helper()
 	wantFiles := listFiles(t, want)
@@ -92,8 +90,6 @@ func compareDirs(t *testing.T, want, got string) {
 	}
 }
 
-// listFiles returns the relative path to absolute path mapping of all files
-// below root.
 func listFiles(t *testing.T, root string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -117,7 +113,6 @@ func listFiles(t *testing.T, root string) map[string]string {
 	return files
 }
 
-// compareFile compares one generated file against its golden counterpart.
 func compareFile(t *testing.T, wantPath, gotPath, rel string) {
 	t.Helper()
 	wantData, err := os.ReadFile(wantPath)

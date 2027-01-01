@@ -8,7 +8,6 @@ import (
 	"github.com/exiguus/detube/internal/version"
 )
 
-// goModPath locates the module file relative to this package's directory.
 const goModPath = "../../go.mod"
 
 func TestIdentityConstants(t *testing.T) {
@@ -17,7 +16,6 @@ func TestIdentityConstants(t *testing.T) {
 		t.Fatal("identity constants must not be empty")
 	}
 
-	// Name is the last path element of Module.
 	parts := strings.Split(version.Module, "/")
 	if got := parts[len(parts)-1]; got != version.Name {
 		t.Errorf("Name = %q, want last element of Module %q", version.Name, got)
@@ -29,8 +27,6 @@ func TestIdentityConstants(t *testing.T) {
 	}
 }
 
-// TestModuleMatchesGoMod guards the documented invariant that Module stays
-// in sync with the go.mod module path.
 func TestModuleMatchesGoMod(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile(goModPath)

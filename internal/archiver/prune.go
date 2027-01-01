@@ -11,16 +11,15 @@ import (
 	"strings"
 
 	"github.com/exiguus/detube/internal/model"
-	"github.com/exiguus/detube/internal/storage"
 )
 
-// pruneChannels deletes the oldest videos of every channel that holds more
-// than cfg.MaxKeepPerChannel archived videos. A deleted video loses all its
-// media files (video, thumbnail, info.json, subtitles, description) and its
-// metadata file; its ID stays in the yt-dlp download archive, so it is never
-// downloaded again and the self-heal does not re-queue it (the metadata file
-// is gone). Disabled when MaxKeepPerChannel <= 0. Returns the number of
-// pruned videos.
+// videoIDSet provides constant-time ownership lookups at filename dot
+// boundaries. It is built once per pruned channel, not once per file.
+type videoIDSet map[string]struct{}
+
+// pruneChannels deletes the oldest videos of every channel beyond
+// cfg.MaxKeepPerChannel. A pruned video's ID stays in the yt-dlp download
+// archive, so it is never downloaded again and self-heal does not re-queue it.
 func (a *Archiver) pruneChannels(ctx context.Context) (int, error) {
 	keep := a.cfg.MaxKeepPerChannel
 	if keep <= 0 {
@@ -42,9 +41,13 @@ func (a *Archiver) pruneChannels(ctx context.Context) (int, error) {
 		if len(list) <= keep {
 			continue
 		}
+		videoIDs := make(videoIDSet, len(list))
+		for _, video := range list {
+			videoIDs[video.ID] = struct{}{}
+		}
 		sortNewestFirst(list)
 		for _, video := range list[keep:] {
-			if derr := a.deleteVideo(video); derr != nil {
+			if derr := a.deleteVideo(video, videoIDs); derr != nil {
 				return pruned, fmt.Errorf("prune video %s: %w", video.ID, derr)
 			}
 			pruned++
@@ -59,9 +62,8 @@ func (a *Archiver) pruneChannels(ctx context.Context) (int, error) {
 	return pruned, nil
 }
 
-// sortNewestFirst sorts videos by upload date descending, then download date
-// descending, then ID ascending — the same order the site's newest lists
-// use. Videos without an upload date sort last.
+// sortNewestFirst orders videos like the site's newest lists; videos without
+// an upload date sort last.
 func sortNewestFirst(videos []*model.Video) {
 	sort.Slice(videos, func(i, j int) bool {
 		left, right := videos[i], videos[j]
@@ -75,31 +77,55 @@ func sortNewestFirst(videos []*model.Video) {
 	})
 }
 
-// deleteVideo removes every media file of one channel-section video (all
-// files in the channel's media directory whose name starts with the video
-// ID) and the video's metadata file. Missing files are not an error.
-func (a *Archiver) deleteVideo(video *model.Video) error {
-	dir := filepath.Join(a.store.MediaDir(), "channels", storage.SanitizeName(video.ChannelID))
-	entries, err := os.ReadDir(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read media dir %s: %w", dir, err)
+// videoOwnsFile reports whether name belongs to videoID, matching the
+// scanner: known names use mediaFileID, other sidecars the longest known
+// video ID prefix within the same channel.
+func videoOwnsFile(name, videoID string, channelIDs videoIDSet) bool {
+	if owner, _, ok := mediaFileID(name); ok {
+		return owner == videoID
 	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	if !strings.HasPrefix(name, videoID+".") {
+		return false
+	}
+	owner := videoID
+	for offset := 0; offset < len(name); {
+		dot := strings.IndexByte(name[offset:], '.')
+		if dot < 0 {
+			break
 		}
-		name := entry.Name()
-		dot := strings.Index(name, ".")
-		// YouTube video IDs contain no dots, so the ID is the file name up
-		// to the first dot (same grouping as the media dir scan).
-		if dot <= 0 || name[:dot] != video.ID {
-			continue
+		dotIndex := offset + dot
+		candidate := name[:dotIndex]
+		if len(candidate) > len(owner) {
+			if _, exists := channelIDs[candidate]; exists {
+				owner = candidate
+			}
 		}
-		if rerr := os.Remove(filepath.Join(dir, name)); rerr != nil {
-			return fmt.Errorf("remove media file %s: %w", name, rerr)
+		offset = dotIndex + 1
+	}
+	return owner == videoID
+}
+
+// deleteVideo removes a video's media, sidecars and metadata from both
+// canonical and legacy channel directories.
+func (a *Archiver) deleteVideo(video *model.Video, channelIDs videoIDSet) error {
+	for _, dir := range a.store.ChannelMediaDirs(video.ChannelID) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("read media dir %s: %w", dir, err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !videoOwnsFile(entry.Name(), video.ID, channelIDs) {
+				continue
+			}
+			if rerr := os.Remove(filepath.Join(dir, entry.Name())); rerr != nil {
+				return fmt.Errorf("remove media file %s: %w", entry.Name(), rerr)
+			}
 		}
 	}
-	if rerr := os.Remove(a.store.VideoPath(video.ID)); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+	if rerr := a.store.RemoveVideo(video.ID); rerr != nil {
 		return fmt.Errorf("remove video metadata: %w", rerr)
 	}
 	return nil

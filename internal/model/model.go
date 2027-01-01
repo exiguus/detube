@@ -1,5 +1,5 @@
 // Package model defines the data types stored as markdown files with YAML
-// frontmatter. All persistent state of detube lives in these structures.
+// frontmatter.
 package model
 
 // Document types stored in the data directory.
@@ -11,17 +11,14 @@ const (
 	TypeNotifyState   = "notify_state"
 )
 
-// Video sections: which part of the archive a video belongs to. SectionChannel
-// videos are archived as part of a channel, SectionOther videos were posted
-// as single video or playlist URLs.
+// Video sections: which part of the archive a video belongs to (channel
+// archive vs. single video or playlist URLs).
 const (
 	SectionChannel = "channel"
 	SectionOther   = "other"
 )
 
 // Channel is an archived video channel, stored in channels/<channel_id>.md.
-// The channel page of the generated website is built from this file plus the
-// video files that reference the channel ID.
 type Channel struct {
 	Type           string `json:"type"             yaml:"type"`
 	ID             string `json:"id"               yaml:"id"`
@@ -37,9 +34,9 @@ type Channel struct {
 	LastArchivedAt string `json:"last_archived_at" yaml:"last_archived_at"`
 }
 
-// Video is one archived video, stored in videos/<video_id>.md. The markdown
-// body holds the video description as plain text. MediaFile and
-// ThumbnailFile are paths relative to the data directory.
+// Video is one archived video, stored in videos/<video_id>.md; the markdown
+// body holds the description. MediaFile and ThumbnailFile are paths relative
+// to the data directory.
 type Video struct {
 	Type          string `json:"type"           yaml:"type"`
 	ID            string `json:"id"             yaml:"id"`
@@ -56,9 +53,8 @@ type Video struct {
 }
 
 // RunStatus records the outcome of the last executed command (status.md) or
-// the last archive run (archive-status.md). Archive statuses additionally
-// carry the run counters; the omitempty fields stay absent from ordinary
-// command statuses.
+// the last archive run (archive-status.md); archive statuses additionally
+// carry the run counters, which stay absent from ordinary command statuses.
 type RunStatus struct {
 	Type             string `json:"type"                        yaml:"type"`
 	Command          string `json:"command"                     yaml:"command"`
@@ -78,9 +74,8 @@ type RunStatus struct {
 }
 
 // NotifyState records what the Telegram notifier has already sent
-// (notify-state.md in the data directory): daily digests only contain videos
-// that were not notified yet, and the size warning is repeated at most once
-// per 24 hours.
+// (notify-state.md): digests only contain not-yet-notified videos, and the
+// size warning is repeated at most once per 24 hours.
 type NotifyState struct {
 	Type              string   `json:"type"                 yaml:"type"`
 	SentIDs           []string `json:"sent_ids"             yaml:"sent_ids"`

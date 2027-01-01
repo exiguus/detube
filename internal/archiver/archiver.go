@@ -1,21 +1,19 @@
 // Package archiver orchestrates archive runs: it reads the URL list file,
 // downloads new videos with yt-dlp and updates the markdown metadata the
-// static website is generated from.
-//
-// Error philosophy: per-URL failures (broken link, deleted video, network
-// error) are logged and counted in the Report, and the run continues with
-// the remaining URLs. Only systemic failures (unreadable URL file,
-// unwritable data directory) abort the run with an error.
+// static website is generated from. Per-URL failures are logged and counted;
+// only systemic failures abort the run.
 package archiver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/exiguus/detube/internal/atomicfile"
 	"github.com/exiguus/detube/internal/config"
 	"github.com/exiguus/detube/internal/model"
 	"github.com/exiguus/detube/internal/storage"
@@ -28,7 +26,6 @@ const (
 	filePerm = 0o644
 )
 
-// Archiver executes one archive run over the URL list file.
 type Archiver struct {
 	cfg    config.ArchiveConfig
 	store  *storage.Store
@@ -38,7 +35,6 @@ type Archiver struct {
 	sleep  func(ctx context.Context, d time.Duration) error
 }
 
-// Report summarizes one archive run.
 type Report struct {
 	Channels         int
 	ChannelsDeferred int
@@ -51,12 +47,10 @@ type Report struct {
 	SkippedLines     int
 }
 
-// New returns an Archiver using the current time.
 func New(cfg config.ArchiveConfig, store *storage.Store, logger *slog.Logger) *Archiver {
 	return NewWithClock(cfg, store, logger, time.Now)
 }
 
-// NewWithClock returns an Archiver with a custom clock (used in tests).
 func NewWithClock(
 	cfg config.ArchiveConfig,
 	store *storage.Store,
@@ -80,7 +74,6 @@ func NewWithClock(
 	}
 }
 
-// sleepContext sleeps for d, returning early when the context is canceled.
 func sleepContext(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -92,17 +85,16 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Run executes one archive run: it ensures the yt-dlp configuration file
-// exists, reads the URL list, re-queues videos whose media files went
-// missing, processes every URL (with a per-run channel cap and a pause
-// between entries), prunes channels over their keep limit and refreshes the
-// channel video counts.
 func (a *Archiver) Run(ctx context.Context) (*Report, error) {
 	report := &Report{
 		Channels: 0, ChannelsDeferred: 0, OtherURLs: 0,
 		VideosBefore: 0, VideosAfter: 0, VideosNew: 0, VideosPruned: 0,
 		FailedURLs: 0, SkippedLines: 0,
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("archive canceled: %w", ctxErr)
+	}
+	a.logInfo(ctx, "archive run started", slog.String("url_file", a.cfg.URLFile))
 	if err := a.ensureConf(); err != nil {
 		return nil, err
 	}
@@ -111,6 +103,8 @@ func (a *Archiver) Run(ctx context.Context) (*Report, error) {
 		return nil, fmt.Errorf("load url file: %w", err)
 	}
 	report.SkippedLines = len(lineErrors)
+	a.logInfo(ctx, "archive url entries loaded",
+		slog.Int("entries", len(entries)), slog.Int("skipped_lines", len(lineErrors)))
 	for _, lineErr := range lineErrors {
 		a.logWarn(ctx, "skipping unusable url file line", slog.Any("err", lineErr))
 	}
@@ -122,16 +116,28 @@ func (a *Archiver) Run(ctx context.Context) (*Report, error) {
 	if herr := a.healArchive(before); herr != nil {
 		return nil, herr
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("archive canceled: %w", ctxErr)
+	}
 	if perr := a.processEntries(ctx, entries, report); perr != nil {
 		return nil, perr
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("archive canceled: %w", ctxErr)
 	}
 	pruned, perr := a.pruneChannels(ctx)
 	if perr != nil {
 		return nil, perr
 	}
 	report.VideosPruned = pruned
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("archive canceled: %w", ctxErr)
+	}
 	if uerr := a.updateChannelCounts(); uerr != nil {
 		return nil, uerr
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("archive canceled: %w", ctxErr)
 	}
 	after, err := a.store.ListVideos()
 	if err != nil {
@@ -139,57 +145,88 @@ func (a *Archiver) Run(ctx context.Context) (*Report, error) {
 	}
 	report.VideosAfter = len(after)
 	report.VideosNew = countNew(before, after)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("archive canceled: %w", ctxErr)
+	}
 	return report, nil
 }
 
-// processEntries processes every URL list entry in order: a pause of
-// ChannelDelaySeconds between entries (gentleness toward YouTube), at most
-// MaxChannelsPerRun channel URLs per run (further channels are deferred to
-// the next run), channels via listing + download, everything else as a
-// direct download.
+// Deferred channels do not consume a pause and remain eligible for the next run.
 func (a *Archiver) processEntries(ctx context.Context, entries []urls.Entry, report *Report) error {
-	channelsDone := 0
+	selection, err := a.selectChannels(ctx, entries)
+	if err != nil {
+		return err
+	}
+	processed := 0
 	for index, entry := range entries {
-		if index > 0 && a.cfg.ChannelDelaySeconds > 0 {
-			delay := time.Duration(a.cfg.ChannelDelaySeconds) * time.Second
-			if serr := a.sleep(ctx, delay); serr != nil {
-				return fmt.Errorf("pause between url entries: %w", serr)
-			}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("archive entry canceled: %w", ctxErr)
 		}
-		if entry.Kind != urls.KindChannel {
-			report.OtherURLs++
-			if perr := a.processOther(ctx, entry, report); perr != nil {
-				return perr
-			}
-			continue
-		}
-		if a.cfg.MaxChannelsPerRun > 0 && channelsDone >= a.cfg.MaxChannelsPerRun {
+		if selection.enabled && entry.Kind == urls.KindChannel && !selection.selected[index] {
 			report.ChannelsDeferred++
 			a.logWarn(ctx, "channel deferred: per-run channel cap reached",
 				slog.String("url", entry.URL), slog.Int("cap", a.cfg.MaxChannelsPerRun))
 			continue
 		}
-		channelsDone++
-		report.Channels++
-		if perr := a.processChannel(ctx, entry, report); perr != nil {
+		if processed > 0 && a.cfg.ChannelDelaySeconds > 0 {
+			delay := time.Duration(a.cfg.ChannelDelaySeconds) * time.Second
+			if serr := a.sleep(ctx, delay); serr != nil {
+				return fmt.Errorf("pause between url entries: %w", serr)
+			}
+		}
+		processed++
+		if perr := a.processEntry(ctx, entry, report); perr != nil {
 			return perr
 		}
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("archive canceled: %w", ctxErr)
+	}
+	return a.saveChannelSelection(selection)
+}
+
+// Context cancellation is never converted into an ordinary per-URL failure.
+func (a *Archiver) processEntry(ctx context.Context, entry urls.Entry, report *Report) error {
+	failedBefore := report.FailedURLs
+	a.logInfo(ctx, "archive entry started",
+		slog.Int("line", entry.Line), slog.String("kind", entry.Kind))
+	var processErr error
+	if entry.Kind != urls.KindChannel {
+		report.OtherURLs++
+		processErr = a.processOther(ctx, entry, report)
+	} else {
+		report.Channels++
+		processErr = a.processChannel(ctx, entry, report)
+	}
+	if processErr != nil {
+		return processErr
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("archive entry canceled: %w", ctxErr)
+	}
+	a.logInfo(ctx, "archive entry finished",
+		slog.Int("line", entry.Line), slog.String("kind", entry.Kind),
+		slog.Bool("ok", report.FailedURLs == failedBefore))
 	return nil
 }
 
-// ensureConf writes the default yt-dlp.conf when the file does not exist
-// yet, so every run has a defined download behavior to start from.
 func (a *Archiver) ensureConf() error {
 	path := a.store.ConfPath()
-	if _, err := os.Stat(path); err == nil {
+	info, err := os.Stat(path)
+	if err == nil {
+		if info.IsDir() {
+			return fmt.Errorf("yt-dlp config %s is a directory", path)
+		}
 		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat yt-dlp config %s: %w", path, err)
 	}
 	if mkdirErr := os.MkdirAll(filepath.Dir(path), dirPerm); mkdirErr != nil {
 		return fmt.Errorf("create data dir: %w", mkdirErr)
 	}
-	if err := os.WriteFile(path, []byte(ytdlp.DefaultConf), filePerm); err != nil {
-		return fmt.Errorf("write default yt-dlp.conf: %w", err)
+	if werr := atomicfile.WriteFile(path, []byte(ytdlp.DefaultConf), filePerm); werr != nil {
+		return fmt.Errorf("write default yt-dlp.conf: %w", werr)
 	}
 	if a.logger != nil {
 		a.logger.Info("wrote default yt-dlp.conf", slog.String("path", path))
@@ -197,10 +234,8 @@ func (a *Archiver) ensureConf() error {
 	return nil
 }
 
-// processChannel archives one channel URL: it lists the channel's newest
-// videos, refreshes the channel metadata, downloads new videos and scans
-// the channel's media directory for metadata updates.
 func (a *Archiver) processChannel(ctx context.Context, entry urls.Entry, report *Report) error {
+	a.logInfo(ctx, "channel listing started", slog.Int("line", entry.Line))
 	listing, err := a.runner.ListChannel(ctx, entry.ArchiveURL, a.cfg.MaxVideos)
 	if err != nil {
 		report.FailedURLs++
@@ -213,31 +248,49 @@ func (a *Archiver) processChannel(ctx context.Context, entry urls.Entry, report 
 		a.logError(ctx, "channel listing without channel id", slog.String("url", entry.URL))
 		return nil
 	}
+	if storage.SanitizeName(channelID) != channelID {
+		report.FailedURLs++
+		a.logError(ctx, "channel listing with unsafe channel id",
+			slog.String("url", entry.URL), slog.String("channel_id", channelID))
+		return nil
+	}
+	a.logInfo(ctx, "channel listing finished",
+		slog.Int("line", entry.Line), slog.String("channel_id", channelID),
+		slog.Int("listed_videos", len(listing.Entries)))
 	if uerr := a.upsertChannel(ctx, entry, listing, channelID); uerr != nil {
 		return uerr
 	}
-	if derr := a.runner.DownloadChannel(ctx, entry.ArchiveURL, a.cfg.MaxVideos); derr != nil {
+	a.logInfo(ctx, "channel download started",
+		slog.Int("line", entry.Line), slog.String("channel_id", channelID))
+	downloadErr := a.runner.DownloadChannel(ctx, entry.ArchiveURL, a.cfg.MaxVideos)
+	if downloadErr != nil {
 		report.FailedURLs++
-		a.logError(ctx, "channel download failed", slog.String("url", entry.URL), slog.Any("err", derr))
+		a.logError(ctx, "channel download failed", slog.String("url", entry.URL), slog.Any("err", downloadErr))
 	}
+	a.logInfo(ctx, "channel download finished",
+		slog.Int("line", entry.Line), slog.String("channel_id", channelID),
+		slog.Bool("ok", downloadErr == nil))
 	// Scan even after a failed download: with --ignore-errors partial
 	// results may have been downloaded before the failure.
-	// YouTube channel IDs are filename-safe, so the sanitized name matches
-	// the directory yt-dlp's %(channel_id)s template created.
-	dir := filepath.Join(a.store.MediaDir(), "channels", storage.SanitizeName(channelID))
+	dir, dirErr := a.store.ChannelMediaDir(channelID)
+	if dirErr != nil {
+		return fmt.Errorf("select channel media directory: %w", dirErr)
+	}
 	if serr := a.scanDir(ctx, dir, model.SectionChannel); serr != nil {
 		return serr
 	}
 	return nil
 }
 
-// processOther archives one single-video or playlist URL into the other
-// section and scans the other media directory for metadata updates.
 func (a *Archiver) processOther(ctx context.Context, entry urls.Entry, report *Report) error {
-	if err := a.runner.DownloadOther(ctx, entry.URL); err != nil {
+	a.logInfo(ctx, "other download started", slog.Int("line", entry.Line))
+	downloadErr := a.runner.DownloadOther(ctx, entry.URL, a.cfg.MaxVideos)
+	if downloadErr != nil {
 		report.FailedURLs++
-		a.logError(ctx, "download failed", slog.String("url", entry.URL), slog.Any("err", err))
+		a.logError(ctx, "download failed", slog.String("url", entry.URL), slog.Any("err", downloadErr))
 	}
+	a.logInfo(ctx, "other download finished",
+		slog.Int("line", entry.Line), slog.Bool("ok", downloadErr == nil))
 	dir := filepath.Join(a.store.MediaDir(), "other")
 	if err := a.scanDir(ctx, dir, model.SectionOther); err != nil {
 		return err
@@ -245,10 +298,8 @@ func (a *Archiver) processOther(ctx context.Context, entry urls.Entry, report *R
 	return nil
 }
 
-// upsertChannel creates or updates the channel metadata from a listing.
-// FirstSeen is preserved once set; LastArchivedAt is refreshed on every
-// successful processing. Avatar failures are non-fatal and preserve any
-// previously archived avatar.
+// FirstSeen is preserved once set; avatar failures are non-fatal and keep
+// any previously archived avatar.
 func (a *Archiver) upsertChannel(
 	ctx context.Context,
 	entry urls.Entry,
@@ -315,13 +366,10 @@ func (a *Archiver) upsertChannel(
 	return nil
 }
 
-// channelBody returns the markdown body of a channel file.
 func channelBody(name string) string {
 	return "# " + name + "\n"
 }
 
-// updateChannelCounts refreshes the video count of every stored channel
-// from the current video metadata.
 func (a *Archiver) updateChannelCounts() error {
 	channels, err := a.store.ListChannels()
 	if err != nil {
@@ -333,8 +381,7 @@ func (a *Archiver) updateChannelCounts() error {
 	}
 	counts := make(map[string]int)
 	for _, video := range videos {
-		// Only channel-section videos count toward a channel: a video
-		// posted via the other section belongs to that section alone.
+		// Only channel-section videos count toward a channel.
 		if video.ChannelID != "" && video.Section == model.SectionChannel {
 			counts[video.ChannelID]++
 		}
@@ -352,7 +399,6 @@ func (a *Archiver) updateChannelCounts() error {
 	return nil
 }
 
-// countNew returns how many video IDs in after are not present in before.
 func countNew(before, after []*model.Video) int {
 	seen := make(map[string]bool, len(before))
 	for _, video := range before {
@@ -367,14 +413,19 @@ func countNew(before, after []*model.Video) int {
 	return count
 }
 
-// logWarn logs a warning when a logger is configured.
+// Nil-safe so domain tests and library users can omit logging.
+func (a *Archiver) logInfo(ctx context.Context, msg string, args ...any) {
+	if a.logger != nil {
+		a.logger.InfoContext(ctx, msg, args...)
+	}
+}
+
 func (a *Archiver) logWarn(ctx context.Context, msg string, args ...any) {
 	if a.logger != nil {
 		a.logger.WarnContext(ctx, msg, args...)
 	}
 }
 
-// logError logs an error when a logger is configured.
 func (a *Archiver) logError(ctx context.Context, msg string, args ...any) {
 	if a.logger != nil {
 		a.logger.ErrorContext(ctx, msg, args...)

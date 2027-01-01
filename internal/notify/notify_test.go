@@ -16,8 +16,6 @@ import (
 	"github.com/exiguus/detube/internal/notify"
 )
 
-// telegramServer starts a fake Telegram Bot API server that records the last
-// request body and responds with the given status code and JSON body.
 func telegramServer(t *testing.T, status int, response string) (*httptest.Server, *string) {
 	t.Helper()
 	lastBody := new(string)
@@ -41,12 +39,10 @@ func telegramServer(t *testing.T, status int, response string) (*httptest.Server
 	return server, lastBody
 }
 
-// testConfig returns a configured notify config with fake credentials.
 func testConfig() config.NotifyConfig {
 	return config.NotifyConfig{Token: "test-token", ChatID: "test-chat", NewestN: 3}
 }
 
-// decodeRequest parses the recorded request body into a map.
 func decodeRequest(t *testing.T, body string) map[string]any {
 	t.Helper()
 	var request map[string]any
@@ -123,7 +119,6 @@ func TestSendTruncatesLongMessages(t *testing.T) {
 	}
 }
 
-// video builds a test video with all model fields set.
 func video(videoID, downloadedAt, uploadDate string) *model.Video {
 	return &model.Video{
 		Type:          model.TypeVideo,
@@ -141,7 +136,6 @@ func video(videoID, downloadedAt, uploadDate string) *model.Video {
 	}
 }
 
-// ids returns the IDs of the given videos for error messages.
 func ids(videos []*model.Video) []string {
 	out := make([]string, 0, len(videos))
 	for _, v := range videos {
@@ -174,12 +168,10 @@ func TestNewestUnsent(t *testing.T) {
 		video("b", "2026-12-31T10:00:00Z", "2026-12-30"),
 		video("c", "2026-12-31T12:00:00Z", "2026-12-31"),
 	}
-	// Already-sent videos are excluded; newest first by download date.
 	fresh := notify.NewestUnsent(videos, map[string]bool{"c": true}, 3)
 	if len(fresh) != 2 || fresh[0].ID != "b" || fresh[1].ID != "a" {
 		t.Errorf("fresh = %v, want [b a]", ids(fresh))
 	}
-	// The limit cuts the list after sorting.
 	limited := notify.NewestUnsent(videos, map[string]bool{}, 2)
 	if len(limited) != 2 || limited[0].ID != "c" || limited[1].ID != "b" {
 		t.Errorf("limited = %v, want [c b]", ids(limited))
@@ -234,8 +226,8 @@ func TestBuildSizeWarning(t *testing.T) {
 	if !strings.Contains(noKeep, "No per-channel keep limit") {
 		t.Errorf("warning without keep limit should say so:\n%s", noKeep)
 	}
-	// Human units instead of scientific notation for small or fractional
-	// values (the live e2e once produced a "1e-07 GiB cap").
+	// Small or fractional values must render in human units, not scientific
+	// notation.
 	tiny := notify.BuildSizeWarning(777564088, 0.0000001, 25)
 	for _, want := range []string{"742 MiB", "107 B cap"} {
 		if !strings.Contains(tiny, want) {
@@ -289,8 +281,6 @@ func TestRememberSent(t *testing.T) {
 		t.Errorf("sent ids = %v", state.SentIDs)
 	}
 
-	// The remembered IDs are capped; the oldest are dropped and the
-	// original state is not mutated.
 	many := make([]string, 500)
 	for i := range many {
 		many[i] = fmt.Sprintf("id%d", i)

@@ -9,7 +9,6 @@ type StatusResponse struct {
 	Timestamp string `json:"timestamp"`
 }
 
-// ErrorResponse is returned for failed requests.
 type ErrorResponse struct {
 	Status    int    `json:"status"`
 	Error     string `json:"error"`

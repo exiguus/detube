@@ -7,11 +7,8 @@ import (
 	"path/filepath"
 )
 
-// indexFileName is the entry page of the generated static website.
 const indexFileName = "index.html"
 
-// placeholderPage is served at / when no static website has been generated
-// yet.
 const placeholderPage = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -28,10 +25,8 @@ pipeline) to generate it from the markdown data files.</p>
 </html>
 `
 
-// RegisterStatic serves the generated static website from siteDir at the
-// root path. Other registered patterns (health, status, media) keep
-// precedence. When no site has been generated yet, a placeholder page is
-// returned instead of a 404.
+// RegisterStatic serves the generated site from siteDir at the root path,
+// returning a placeholder page when no site has been generated yet.
 func RegisterStatic(mux *http.ServeMux, siteDir string) {
 	fileServer := http.FileServer(http.Dir(siteDir))
 	mux.HandleFunc("/", func(writer http.ResponseWriter, req *http.Request) {
@@ -45,7 +40,6 @@ func RegisterStatic(mux *http.ServeMux, siteDir string) {
 	})
 }
 
-// writePlaceholder writes the "no site yet" page.
 func writePlaceholder(writer http.ResponseWriter) {
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	writer.WriteHeader(http.StatusOK)

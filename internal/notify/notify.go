@@ -1,7 +1,5 @@
-// Package notify sends Telegram notifications: the daily digest of the
-// newest archived videos and the archive size warning. Message content and
-// deduplication decisions are pure functions (digest.go); Sender only
-// delivers text through the Telegram Bot API.
+// Package notify sends Telegram notifications: the daily digest of new
+// videos and the archive size warning.
 package notify
 
 import (
@@ -42,7 +40,6 @@ type Sender struct {
 	client  *http.Client
 }
 
-// sendMessageRequest is the JSON body accepted by Telegram sendMessage.
 type sendMessageRequest struct {
 	ChatID                string `json:"chat_id"`
 	Text                  string `json:"text"`
@@ -50,19 +47,17 @@ type sendMessageRequest struct {
 	DisableWebPagePreview bool   `json:"disable_web_page_preview"`
 }
 
-// telegramResponse is the subset of the Telegram response used by Sender.
 type telegramResponse struct {
 	OK          bool   `json:"ok"`
 	Description string `json:"description"`
 }
 
-// NewSender returns a Sender using the public Telegram API.
 func NewSender(cfg config.NotifyConfig, logger *slog.Logger) *Sender {
 	return NewSenderWithAPI(cfg, logger, defaultAPIBase)
 }
 
 // NewSenderWithAPI returns a Sender with a custom API base URL (used in
-// tests). An empty apiBase falls back to the public Telegram API.
+// tests); an empty apiBase falls back to the public Telegram API.
 func NewSenderWithAPI(cfg config.NotifyConfig, logger *slog.Logger, apiBase string) *Sender {
 	if apiBase == "" {
 		apiBase = defaultAPIBase
@@ -86,8 +81,8 @@ func (s *Sender) Configured() bool {
 	return s.token != "" && s.chatID != ""
 }
 
-// Send delivers one message (HTML parse mode, link previews disabled).
-// Overlong messages are truncated below the Telegram limit. The bot token
+// Send delivers one message (HTML parse mode, link previews disabled),
+// truncating overlong messages below the Telegram limit. The bot token
 // travels in the request URL and is never logged.
 func (s *Sender) Send(ctx context.Context, text string) error {
 	if !s.Configured() {

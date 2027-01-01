@@ -41,20 +41,27 @@ jobs:
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          # Pinned to the version used for local development (make lint).
           version: v2.12.2
           args: ./...
 
       - name: Install gitleaks
-        # Pinned to the version used for local development (make secrets-scan).
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
 
       - name: Run gitleaks secret scan
         run: |
           "$(go env GOPATH)"/bin/gitleaks detect --source . --redact --verbose
 
-      - name: Run tests
-        run: go test -race ./...
+      - name: Run tests with the race detector
+        run: go test -race -count=1 ./...
+
+      - name: Check the coverage gate
+        run: make coverage
+
+      - name: Run benchmark smoke tests
+        run: make benchmark BENCH_TIME=1x
+
+      - name: Check host scripts
+        run: make scripts-check
 
   build-and-scan:
     name: Build image and (optionally) publish
@@ -86,8 +93,6 @@ jobs:
           context: .
           file: Dockerfile
           push: ${{ inputs.publish }}
-          # Publishing uses the caller-provided tag list; local builds get
-          # the single fixed test tag so later steps can reference it.
           tags: ${{ inputs.publish && inputs.image_tags || inputs.test_image }}
           load: ${{ !inputs.publish }}
 
@@ -114,5 +119,4 @@ jobs:
           scan-ref: ${{ inputs.test_image }}
           format: table
           version: "v0.77.0"
-          # Informational only: report findings without failing the build.
           exit-code: "0"

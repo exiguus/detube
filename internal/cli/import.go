@@ -9,9 +9,9 @@ import (
 	"github.com/exiguus/detube/internal/miniflux"
 )
 
-// runImport adds new YouTube URLs from Miniflux feed subscriptions to the
-// existing URL file. It deliberately only updates the file: the normal
-// archive/run command remains the single place that starts downloads.
+// runImport adds YouTube URLs from Miniflux feeds to the URL file; it
+// deliberately does not start downloads (archive/run remains the single
+// place that does).
 func runImport(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	client := miniflux.NewClient(cfg.Miniflux.URL, cfg.Miniflux.APIKey)
 	result, err := miniflux.Import(ctx, client, cfg.Archive.URLFile, miniflux.MaxImportURLs)

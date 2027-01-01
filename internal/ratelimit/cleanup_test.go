@@ -8,44 +8,26 @@ import (
 )
 
 const (
-	// fastRPS refills one token every 10ms, so a used limiter holds a full
-	// burst again after the refill wait below.
 	fastRPS = 100.0
-	// slowRPS refills one token every 1000s, far beyond any test duration,
-	// so an exhausted limiter stays exhausted during the whole test.
-	slowRPS = 0.001
-	// idleBurst is the burst of the idle case: the first Allow consumes one
-	// of two tokens and the refill wait tops the limiter up again.
+	// slowRPS refills one token per 1000s, so an exhausted limiter stays
+	// exhausted during the whole test.
+	slowRPS   = 0.001
 	idleBurst = 2
-	// busyBurst is the burst of the exhausted case: the first Allow consumes
-	// the only token.
 	busyBurst = 1
 
-	// cleanupInterval is the tick interval of the Cleanup loop under test.
 	cleanupInterval = 10 * time.Millisecond
-	// neverTickInterval is so long that the Cleanup ticker never fires
-	// during a test, leaving the stop channel as the only ready case.
+	// neverTickInterval is so long that the ticker never fires during a test.
 	neverTickInterval = time.Hour
-	// refillWait lets the fast limiter refill to a full burst. One token
-	// takes 10ms at fastRPS, so this is a 10x margin; refill follows the
-	// wall clock, so the limiter is guaranteed to be full afterwards.
-	refillWait = 100 * time.Millisecond
-	// cleanupWindow is how long Cleanup runs before it is stopped. It covers
-	// several ticks at cleanupInterval.
+	// refillWait lets the fast limiter refill to a full burst (10ms per
+	// token, 10x margin).
+	refillWait    = 100 * time.Millisecond
 	cleanupWindow = 100 * time.Millisecond
-	// stopTimeout bounds the wait for the Cleanup goroutine to return.
-	stopTimeout = 5 * time.Second
+	stopTimeout   = 5 * time.Second
 
-	// testRemote is a documentation IP (RFC 5737) with a port, so getIP has
-	// to strip the port before looking up the limiter.
+	// testRemote is a documentation IP (RFC 5737) with a port.
 	testRemote = "192.0.2.1:1234"
 )
 
-// TestCleanupExpiry verifies the expiry behavior of Cleanup: a limiter that
-// permits a full burst is treated as idle and removed, while an exhausted
-// limiter stays tracked. The refill rates make both outcomes independent of
-// goroutine scheduling: refill follows the wall clock, and the slow rate
-// cannot refill a token within any test duration.
 func TestCleanupExpiry(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -80,8 +62,6 @@ func TestCleanupExpiry(t *testing.T) {
 			if count := manager.LimiterCountForTest(); count != 1 {
 				t.Fatalf("expected one tracked limiter, got %d", count)
 			}
-			// The fast limiter refills to a full burst during this wait; the
-			// slow one stays exhausted (one token per 1000s).
 			time.Sleep(refillWait)
 
 			stop := make(chan struct{})
@@ -101,8 +81,6 @@ func TestCleanupExpiry(t *testing.T) {
 			if count := manager.LimiterCountForTest(); count != test.wantRemaining {
 				t.Errorf("expected %d remaining limiters, got %d", test.wantRemaining, count)
 			}
-			// A removed limiter is recreated full on the next request, a
-			// kept exhausted limiter still denies it.
 			if allowed := manager.Allow(testRemote); allowed != test.wantAllowed {
 				t.Errorf("expected Allow after cleanup to be %v, got %v", test.wantAllowed, allowed)
 			}
@@ -110,8 +88,6 @@ func TestCleanupExpiry(t *testing.T) {
 	}
 }
 
-// TestCleanupReturnsWhenStopClosed verifies that Cleanup returns promptly
-// when the stop channel is already closed, without waiting for a tick.
 func TestCleanupReturnsWhenStopClosed(t *testing.T) {
 	t.Parallel()
 	manager := ratelimit.NewManager(fastRPS, idleBurst)

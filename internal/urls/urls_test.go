@@ -120,9 +120,17 @@ func TestClassify(t *testing.T) {
 			wantArch: "https://vimeo.com/123",
 			wantErr:  false,
 		},
+		{
+			name:     "encoded query whitespace",
+			raw:      "https://example.com/?q=a%20b",
+			wantKind: urls.KindOther,
+			wantArch: "https://example.com/?q=a%20b",
+			wantErr:  false,
+		},
 		{name: "empty", raw: "", wantKind: "", wantArch: "", wantErr: true},
 		{name: "no host", raw: "https://", wantKind: "", wantArch: "", wantErr: true},
 		{name: "unparseable", raw: "https://exa mple.com/", wantKind: "", wantArch: "", wantErr: true},
+		{name: "unescaped query whitespace", raw: "0? #", wantKind: "", wantArch: "", wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -205,6 +213,7 @@ func FuzzClassify(f *testing.F) {
 		"not a url",
 		"https://www.youtube.com/@fake/",
 		"https://m.youtube.com/@fake/shorts",
+		"0? #",
 	}
 	for _, seed := range seeds {
 		f.Add(seed)

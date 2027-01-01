@@ -39,7 +39,7 @@ func (g *Generator) readThumbnailDimensions(path string) dimensions {
 		return noDimensions()
 	}
 	relative := strings.TrimPrefix(path, "/")
-	data, err := os.ReadFile(filepath.Join(g.store.SiteDir(), filepath.FromSlash(relative)))
+	data, err := os.ReadFile(filepath.Join(g.siteDir(), filepath.FromSlash(relative)))
 	if err != nil {
 		g.logDimensionError("read thumbnail dimensions", path, err)
 		return noDimensions()

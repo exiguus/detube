@@ -28,8 +28,6 @@ func IsYouTube(raw string) bool {
 	return isYouTubeHostname(parsed.Hostname())
 }
 
-// parseAbsoluteURL parses a URL with the same missing-scheme default as
-// Classify; callers validate the host and scheme they require.
 func parseAbsoluteURL(raw string) (*url.URL, error) {
 	candidate := strings.TrimSpace(raw)
 	if candidate == "" {
@@ -45,7 +43,6 @@ func parseAbsoluteURL(raw string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// isYouTubeHostname reports whether host is a YouTube or youtu.be host.
 func isYouTubeHostname(host string) bool {
 	switch canonicalImportHostname(host) {
 	case youtubeHost, youtuBeHost:
@@ -69,9 +66,9 @@ func canonicalImportHostname(host string) string {
 	}
 }
 
-// entryKey returns a canonical comparison key for an existing or candidate
-// entry. Channel roots and their videos tab share a key, distinct tabs remain
-// distinct, and common YouTube video URL forms share a video-ID key.
+// entryKey returns a canonical comparison key: channel roots and their
+// videos tab share a key, distinct tabs remain distinct, and common YouTube
+// video URL forms share a video-ID key.
 func entryKey(entry Entry) string {
 	parsed, err := url.Parse(entry.ArchiveURL)
 	if err != nil {
@@ -113,8 +110,8 @@ func canonicalImportPath(path, kind string) string {
 	return "/" + strings.Join(segments, "/")
 }
 
-// canonicalImportQuery removes tracking from comparison keys. Video IDs have
-// already been handled by canonicalVideoKey; channel queries are irrelevant.
+// canonicalImportQuery removes tracking from comparison keys; video IDs are
+// already handled by canonicalVideoKey and channel queries are irrelevant.
 func canonicalImportQuery(parsed *url.URL, kind string) string {
 	if kind == KindChannel {
 		return ""
@@ -134,10 +131,9 @@ func isPlaylistPage(parsed *url.URL) bool {
 	return strings.TrimRight(parsed.Path, "/") == "/playlist" && parsed.Query().Get("list") != ""
 }
 
-// canonicalVideoKey maps watch, youtu.be, shorts, embed and live URLs with the
-// same video ID to one key. A playlist ID is retained so distinct playlist
-// contexts are never collapsed; playlist pages remain distinct because they
-// have no video ID and different archive behavior.
+// canonicalVideoKey maps watch, youtu.be, shorts, embed and live URLs with
+// the same video ID to one key; a playlist ID is retained so distinct
+// playlist contexts are never collapsed.
 func canonicalVideoKey(parsed *url.URL) (string, bool) {
 	id := youtubeVideoID(parsed)
 	if id == "" {

@@ -168,7 +168,6 @@ func TestParseInfoJSON(t *testing.T) {
 
 func TestInfoJSONDateFallback(t *testing.T) {
 	t.Parallel()
-	// Without upload_date the unix timestamp is used.
 	info, err := ytdlp.ParseInfoJSON([]byte(`{"id": "x", "timestamp": 1797526806}`))
 	if err != nil {
 		t.Fatalf("parse info: %v", err)
@@ -177,7 +176,6 @@ func TestInfoJSONDateFallback(t *testing.T) {
 	if got := info.Date(); got != want {
 		t.Errorf("date = %q, want %q", got, want)
 	}
-	// Without both, the date is empty.
 	empty, err := ytdlp.ParseInfoJSON([]byte(`{"id": "x"}`))
 	if err != nil {
 		t.Fatalf("parse info: %v", err)
@@ -185,7 +183,6 @@ func TestInfoJSONDateFallback(t *testing.T) {
 	if got := empty.Date(); got != "" {
 		t.Errorf("date = %q, want empty", got)
 	}
-	// Name falls back to the uploader.
 	if empty.Name() != "" {
 		t.Errorf("name = %q, want empty", empty.Name())
 	}

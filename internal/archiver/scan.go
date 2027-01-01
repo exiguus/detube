@@ -16,18 +16,12 @@ import (
 	"github.com/exiguus/detube/internal/ytdlp"
 )
 
-// scannedFile groups the files yt-dlp wrote for one video ID inside one
-// media directory: the info.json metadata, the media file itself and the
-// thumbnail image.
 type scannedFile struct {
 	infoPath  string
 	mediaPath string
 	thumbPath string
 }
 
-// scanDir scans one media directory for yt-dlp info.json files and upserts
-// the video metadata of every file found. A missing directory is not an
-// error (nothing downloaded there yet).
 func (a *Archiver) scanDir(ctx context.Context, dir string, section string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -36,21 +30,52 @@ func (a *Archiver) scanDir(ctx context.Context, dir string, section string) erro
 		}
 		return fmt.Errorf("read media dir %s: %w", dir, err)
 	}
-	for id, group := range groupByVideoID(entries) {
+	for videoID, group := range groupByVideoID(entries) {
 		if group.infoPath == "" {
 			continue
 		}
-		if uerr := a.upsertVideo(ctx, id, group, dir, section); uerr != nil {
+		if uerr := a.upsertVideo(ctx, videoID, group, dir, section); uerr != nil {
 			return uerr
 		}
 	}
 	return nil
 }
 
-// groupByVideoID groups directory entries by video ID. YouTube video IDs
-// contain no dots, so the ID is the file name up to the first dot; the file
-// kind is decided by the last extension (.info.json, media, image).
-// Subtitle (.vtt) and description files are ignored.
+type mediaFileKind uint8
+
+const (
+	mediaFileUnknown mediaFileKind = iota
+	mediaFileInfo
+	mediaFileAudioVideo
+	mediaFileThumbnail
+)
+
+// mediaFileID extracts the complete video ID by removing a known suffix;
+// unlike first-dot splitting this also works for IDs containing dots.
+func mediaFileID(name string) (string, mediaFileKind, bool) {
+	if strings.HasSuffix(name, ".info.json") {
+		videoID := strings.TrimSuffix(name, ".info.json")
+		if videoID == "" {
+			return "", mediaFileUnknown, false
+		}
+		return videoID, mediaFileInfo, true
+	}
+	extension := filepath.Ext(name)
+	videoID := strings.TrimSuffix(name, extension)
+	if videoID == "" {
+		return "", mediaFileUnknown, false
+	}
+	ext := strings.ToLower(strings.TrimPrefix(extension, "."))
+	switch {
+	case storage.IsVideoAudioExt(ext):
+		return videoID, mediaFileAudioVideo, true
+	case isImageExt(ext):
+		return videoID, mediaFileThumbnail, true
+	default:
+		return "", mediaFileUnknown, false
+	}
+}
+
 func groupByVideoID(entries []os.DirEntry) map[string]*scannedFile {
 	groups := make(map[string]*scannedFile)
 	for _, entry := range entries {
@@ -58,29 +83,29 @@ func groupByVideoID(entries []os.DirEntry) map[string]*scannedFile {
 			continue
 		}
 		name := entry.Name()
-		dot := strings.Index(name, ".")
-		if dot <= 0 {
+		videoID, kind, ok := mediaFileID(name)
+		if !ok {
 			continue
 		}
-		group := groups[name[:dot]]
+		group := groups[videoID]
 		if group == nil {
 			group = &scannedFile{infoPath: "", mediaPath: "", thumbPath: ""}
-			groups[name[:dot]] = group
+			groups[videoID] = group
 		}
-		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
-		switch {
-		case strings.HasSuffix(name, ".info.json"):
+		switch kind {
+		case mediaFileUnknown:
+			continue
+		case mediaFileInfo:
 			group.infoPath = name
-		case storage.IsVideoAudioExt(ext):
+		case mediaFileAudioVideo:
 			group.mediaPath = name
-		case isImageExt(ext):
+		case mediaFileThumbnail:
 			group.thumbPath = name
 		}
 	}
 	return groups
 }
 
-// isImageExt reports whether ext is an image file extension.
 func isImageExt(ext string) bool {
 	switch ext {
 	case "jpg", "jpeg", "png", "webp", "avif", "gif":
@@ -90,10 +115,8 @@ func isImageExt(ext string) bool {
 	}
 }
 
-// upsertVideo parses one info.json file and creates or updates the video
-// metadata. The first archive wins: an existing video keeps its original
-// section and download timestamp, everything else is refreshed from the
-// info.json document.
+// The first archive wins: an existing video keeps its original section and
+// download timestamp. New metadata without a complete media file is skipped.
 func (a *Archiver) upsertVideo(
 	ctx context.Context,
 	fallbackID string,
@@ -111,10 +134,9 @@ func (a *Archiver) upsertVideo(
 			slog.String("file", group.infoPath), slog.Any("err", err))
 		return nil
 	}
-	// Playlist-level info.json files (channel or playlist documents, _type
-	// "playlist") are not videos: skip them defensively. The runner passes
-	// --no-write-playlist-metafiles so they are not written at all, but
-	// existing data directories may still contain them.
+	// Playlist-level info.json files (_type "playlist") are not videos: skip
+	// them defensively; existing data directories may still contain them
+	// although the runner passes --no-write-playlist-metafiles.
 	if info.Type != "" && info.Type != "video" {
 		a.logWarn(ctx, "skipping non-video info json",
 			slog.String("file", group.infoPath), slog.String("type", info.Type))
@@ -124,9 +146,14 @@ func (a *Archiver) upsertVideo(
 	if videoID == "" {
 		videoID = fallbackID
 	}
-	existing, _, err := a.store.LoadVideo(videoID)
+	existing, existingBody, err := a.store.LoadVideo(videoID)
 	if err != nil {
 		return fmt.Errorf("load video %s: %w", videoID, err)
+	}
+	if group.mediaPath == "" && existing == nil {
+		a.logWarn(ctx, "skipping video metadata without complete media file",
+			slog.String("video_id", videoID), slog.String("info_file", group.infoPath))
+		return nil
 	}
 	video := &model.Video{
 		Type:          model.TypeVideo,
@@ -163,6 +190,10 @@ func (a *Archiver) upsertVideo(
 		if video.ThumbnailFile == "" {
 			video.ThumbnailFile = existing.ThumbnailFile
 		}
+	}
+	if existing != nil && *existing == *video &&
+		strings.TrimSpace(existingBody) == strings.TrimSpace(info.Description) {
+		return nil
 	}
 	if serr := a.store.SaveVideo(video, info.Description); serr != nil {
 		return fmt.Errorf("save video %s: %w", videoID, serr)

@@ -46,7 +46,6 @@ func TestShortDate(t *testing.T) {
 	}
 }
 
-// testVideo builds a video with the given dates for sorting tests.
 func testVideo(id, uploadDate, downloadedAt string) *model.Video {
 	return &model.Video{
 		Type:          model.TypeVideo,
@@ -106,7 +105,10 @@ func TestProcessImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode png: %v", err)
 	}
-	converted, wasConverted := sitegen.ProcessImage(png)
+	converted, wasConverted, conversionErr := sitegen.ProcessImage(png)
+	if conversionErr != nil {
+		t.Fatalf("convert png: %v", conversionErr)
+	}
 	if !wasConverted {
 		t.Fatal("png was not converted")
 	}
@@ -117,7 +119,10 @@ func TestProcessImage(t *testing.T) {
 	}
 
 	garbage := []byte("not an image")
-	unchanged, convertedOK := sitegen.ProcessImage(garbage)
+	unchanged, convertedOK, garbageErr := sitegen.ProcessImage(garbage)
+	if garbageErr != nil {
+		t.Fatalf("process garbage: %v", garbageErr)
+	}
 	if convertedOK {
 		t.Error("garbage was reported as converted")
 	}

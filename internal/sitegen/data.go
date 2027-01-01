@@ -27,8 +27,6 @@ type siteMetrics struct {
 	limits            Limits
 }
 
-// siteData holds everything loaded from the markdown files and the metrics
-// snapshot for one build.
 type siteData struct {
 	channels     []channelRow
 	videos       []*model.Video
@@ -40,7 +38,6 @@ type siteData struct {
 	metrics      siteMetrics
 }
 
-// channelRow is one channel as shown on the landing and channel pages.
 type channelRow struct {
 	ID             string
 	Name           string
@@ -56,9 +53,9 @@ type channelRow struct {
 }
 
 // videoRow is one video as shown in lists, cards and players. File, Thumb
-// and MediaURL are site-absolute paths ("/videos/...", "/thumbs/...",
-// "/media/..."); When is the display date, which depends on the page
-// context (upload date on channel pages, download date on the other page).
+// and MediaURL are site-absolute paths; When is the display date, which
+// depends on the page context (upload date on channel pages, download date
+// on the other page).
 type videoRow struct {
 	ID           string
 	Title        string
@@ -84,11 +81,10 @@ const (
 	preloadMetadata = "metadata"
 )
 
-// newSiteData builds the site data from the stored channels, video docs and
-// metrics snapshot. Channels that have videos but no metadata file (e.g.
-// deleted by hand) get a synthesized minimal entry so they still receive a
-// page. Video counts are computed from the videos, not trusted from the
-// metadata files.
+// newSiteData builds the site data. Channels that have videos but no
+// metadata file (e.g. deleted by hand) get a synthesized minimal entry so
+// they still receive a page. Video counts are computed from the videos, not
+// trusted from the metadata files.
 func newSiteData(
 	channels []*model.Channel,
 	docs []storage.VideoDoc,
@@ -140,7 +136,7 @@ func newSiteData(
 		}
 		file := "/" + channelsDirName + "/" + storage.SanitizeName(channel.ID) + ".html"
 		channelFiles[channel.ID] = file
-		mediaBytes := metrics.channelMediaBytes[storage.SanitizeName(channel.ID)]
+		mediaBytes := storage.LookupChannelMediaSize(metrics.channelMediaBytes, channel.ID)
 		rows = append(rows, channelRow{
 			ID:             channel.ID,
 			Name:           name,
@@ -175,7 +171,7 @@ func newSiteData(
 	}
 }
 
-// buildVideoRow builds the display row of one video. when is the display
+// buildVideoRow builds the display row of one video; when is the display
 // date chosen by the calling page.
 func buildVideoRow(video *model.Video, data *siteData, when string) videoRow {
 	mediaURL := ""
@@ -205,7 +201,7 @@ func buildVideoRow(video *model.Video, data *siteData, when string) videoRow {
 }
 
 // videosOfChannel returns the channel-section videos of one channel
-// (unsorted). Videos of the other section never appear on channel pages.
+// (unsorted); other-section videos never appear on channel pages.
 func videosOfChannel(videos []*model.Video, channelID string) []*model.Video {
 	out := make([]*model.Video, 0)
 	for _, video := range videos {
@@ -216,7 +212,6 @@ func videosOfChannel(videos []*model.Video, channelID string) []*model.Video {
 	return out
 }
 
-// videosOfSection returns the videos of one archive section (unsorted).
 func videosOfSection(videos []*model.Video, section string) []*model.Video {
 	out := make([]*model.Video, 0)
 	for _, video := range videos {
@@ -317,10 +312,12 @@ func formatDuration(seconds int) string {
 }
 
 // shortDate shortens an RFC3339 timestamp to its date part (YYYY-MM-DD).
+// It counts runes for hand-edited non-ASCII values so output remains UTF-8.
 func shortDate(timestamp string) string {
 	const dateLen = 10
-	if len(timestamp) >= dateLen {
-		return timestamp[:dateLen]
+	runes := []rune(timestamp)
+	if len(runes) >= dateLen {
+		return string(runes[:dateLen])
 	}
 	return timestamp
 }
@@ -334,7 +331,6 @@ func formatGiB(value float64) string {
 	return strconv.FormatFloat(value, 'f', -1, 64) + " GiB"
 }
 
-// plural returns word unchanged for a count of one and with an s otherwise.
 func plural(count int, word string) string {
 	if count == 1 {
 		return word
@@ -342,7 +338,6 @@ func plural(count int, word string) string {
 	return word + "s"
 }
 
-// keepLimitText formats the per-channel video keep limit for display.
 func keepLimitText(limit int) string {
 	if limit <= 0 {
 		return "off"

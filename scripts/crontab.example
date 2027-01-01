@@ -1,21 +1,15 @@
-# detube host crontab — install with: crontab -e
-#
-# Replace the paths below with the absolute path of this repository's
-# scripts directory. All jobs run one-shot containers via docker compose;
-# the long-running website is started separately with: docker compose up -d
-# Create the host data directory once with: make data-dir
-# Add channel and video URLs to data/urls.txt on the host.
+# Install with crontab -e and adjust script paths.
+# Start the website separately with: docker compose up -d
+# Jobs share one data lock. Logs: /var/log/detube-*.log; use host logrotate.
 
-# Archive update (download new videos + rebuild the site), every 6 hours.
-0 */6 * * * /opt/detube/scripts/archive-update.sh >> /tmp/detube-archive.log 2>&1
+# Archive + site, every 6 hours.
+0 */6 * * * /opt/detube/scripts/archive-update.sh >> /var/log/detube-archive.log 2>&1
 
-# Site rebuild only (no downloads), daily at 04:00.
-0 4 * * * /opt/detube/scripts/site-rebuild.sh >> /tmp/detube-site.log 2>&1
+# Site only, daily at 04:00.
+0 4 * * * /opt/detube/scripts/site-rebuild.sh >> /var/log/detube-site.log 2>&1
 
-# Telegram digest of the newest videos, daily at 18:00 (requires
-# TELEGRAM_TOKEN and TELEGRAM_CHAT_ID in .env).
-0 18 * * * /opt/detube/scripts/daily-notify.sh >> /tmp/detube-notify.log 2>&1
+# Telegram digest, daily at 18:00; requires TELEGRAM_TOKEN and TELEGRAM_CHAT_ID.
+0 18 * * * /opt/detube/scripts/daily-notify.sh >> /var/log/detube-notify.log 2>&1
 
-# Optional Miniflux import (up to 10 new YouTube URLs per run), daily at 22:00.
-# Requires MINIFLUX_URL and MINIFLUX_API_KEY in .env. Uncomment to enable.
-# 0 22 * * * /opt/detube/scripts/miniflux-import.sh >> /tmp/detube-miniflux.log 2>&1
+# Optional Miniflux import, daily at 22:00; requires MINIFLUX_URL and MINIFLUX_API_KEY.
+# 0 22 * * * /opt/detube/scripts/miniflux-import.sh >> /var/log/detube-miniflux.log 2>&1

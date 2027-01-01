@@ -147,7 +147,6 @@ func TestCorruptQuarantine(t *testing.T) {
 	if len(corrupt) != 1 {
 		t.Fatalf("corrupt files = %d, want 1", len(corrupt))
 	}
-	// The corrupt file was moved below corrupt/.
 	if _, serr := os.Stat(badPath); !errors.Is(serr, os.ErrNotExist) {
 		t.Errorf("corrupt file still at original path: %v", serr)
 	}
@@ -155,7 +154,6 @@ func TestCorruptQuarantine(t *testing.T) {
 	if _, qerr := os.Stat(quarantined); qerr != nil {
 		t.Errorf("corrupt file not quarantined: %v", qerr)
 	}
-	// A corrupt file is treated like a missing one on load.
 	video, _, err := store.LoadVideo("bad")
 	if err != nil || video != nil {
 		t.Errorf("load corrupt video = %v, %v", video, err)
@@ -202,15 +200,29 @@ func TestSanitizeName(t *testing.T) {
 	}{
 		{in: "UCabc-123_x", want: "UCabc-123_x"},
 		{in: "user@host", want: "user@host"},
-		{in: "a/b", want: "a_b"},
-		{in: "", want: "_"},
-		{in: "..", want: "_"},
-		{in: "with space", want: "with_space"},
+		{in: "a/b", want: "a~2Fb"},
+		{in: "a?b", want: "a~3Fb"},
+		{in: "a_b", want: "a_b"},
+		{in: "", want: "~"},
+		{in: "_", want: "_"},
+		{in: ".", want: "~2E"},
+		{in: "..", want: "~2E~2E"},
+		{in: "~", want: "~7E"},
+		{in: "~2F", want: "~7E2F"},
+		{in: "with space", want: "with~20space"},
+		{in: "é", want: "~C3~A9"},
+		{in: string([]byte{'a', 0xff, 'b'}), want: "a~FFb"},
 	}
+	seen := make(map[string]string, len(tests))
 	for _, test := range tests {
-		if got := storage.SanitizeName(test.in); got != test.want {
+		got := storage.SanitizeName(test.in)
+		if got != test.want {
 			t.Errorf("SanitizeName(%q) = %q, want %q", test.in, got, test.want)
 		}
+		if previous, exists := seen[got]; exists {
+			t.Errorf("SanitizeName collision: %q and %q both map to %q", previous, test.in, got)
+		}
+		seen[got] = test.in
 	}
 }
 

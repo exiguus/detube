@@ -1,6 +1,4 @@
-// Command detube is the executable entrypoint of the detube archiver: a
-// personal YouTube archiver that downloads channels and single videos with
-// yt-dlp and generates a static website to watch them locally.
+// Command detube is the executable entrypoint of the detube archiver.
 package main
 
 import (

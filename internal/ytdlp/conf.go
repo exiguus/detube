@@ -1,15 +1,10 @@
 package ytdlp
 
 // DefaultConf is the yt-dlp configuration file content written to
-// <data>/yt-dlp.conf when the file does not exist yet. It is modeled after
-// the sensible defaults of rebane2001/sensible-yt-dlp-archive-scripts and
-// adapted for small files with good browser quality. The user edits this
-// file to change download behavior; the archiver passes it via
-// --config-locations together with --ignore-config, so no other (user or
-// system) yt-dlp config files are loaded. Options the archiver needs
-// itself (output template, download archive, --write-info-json,
-// --write-thumbnail, the minimum duration match filter, --playlist-end)
-// are passed on the command line and override this file.
+// <data>/yt-dlp.conf when the file does not exist yet. The archiver passes
+// it via --config-locations together with --ignore-config; options the
+// archiver needs itself are passed on the command line and override this
+// file.
 const DefaultConf = `# yt-dlp configuration for detube.
 #
 # This file is passed to yt-dlp via --config-locations on every archive run,
@@ -18,8 +13,9 @@ const DefaultConf = `# yt-dlp configuration for detube.
 # Edit it to change download behavior; lines starting with # are comments.
 # The archiver itself always enforces: --write-info-json, --write-thumbnail,
 # --download-archive <data>/archive.txt, the output templates, the minimum
-# video duration (DETUBE_MIN_DURATION_SECONDS) and --playlist-end, so
-# metadata and files stay where the archive expects them.
+# video duration (DETUBE_MIN_DURATION_SECONDS), --playlist-end and
+# --max-downloads, so metadata and files stay where the archive expects them.
+# Other playlists continue from the download archive on later runs.
 
 # --- JavaScript runtime (required for YouTube with yt-dlp 2026+) ---
 # YouTube extraction needs a JS runtime to solve challenges; without one,

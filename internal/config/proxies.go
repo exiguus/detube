@@ -7,9 +7,8 @@ import (
 	"strings"
 )
 
-// LoadTrustedProxies reads the TRUSTED_PROXIES environment variable, which is a
-// comma-separated list of CIDRs (e.g. "10.0.0.0/8,192.168.0.0/16"). It returns
-// a slice of parsed *net.IPNet. An empty value returns an empty slice and no error.
+// LoadTrustedProxies parses TRUSTED_PROXIES as a comma-separated list of CIDRs
+// (e.g. "10.0.0.0/8,192.168.0.0/16"); an empty value returns nil, nil.
 func LoadTrustedProxies() ([]*net.IPNet, error) {
 	raw := os.Getenv("TRUSTED_PROXIES")
 	if strings.TrimSpace(raw) == "" {

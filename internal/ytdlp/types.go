@@ -1,7 +1,7 @@
 // Package ytdlp invokes the yt-dlp binary and parses the JSON metadata it
 // produces (--dump-single-json listings and --write-info-json files). All
-// download behavior (format, subtitles, rate limits) is configured through
-// the user-editable yt-dlp.conf file, see DefaultConf.
+// download behavior is configured through the user-editable yt-dlp.conf file,
+// see DefaultConf.
 package ytdlp
 
 import (
@@ -64,7 +64,6 @@ type ThumbnailJSON struct {
 	Preference float64 `json:"preference"`
 }
 
-// PlaylistEntry is one video entry of a flat-playlist listing.
 type PlaylistEntry struct {
 	ID           string  `json:"id"`
 	Title        string  `json:"title"`
@@ -74,7 +73,6 @@ type PlaylistEntry struct {
 	Availability string  `json:"availability"`
 }
 
-// ParseInfoJSON parses one info.json document.
 func ParseInfoJSON(data []byte) (*InfoJSON, error) {
 	var info InfoJSON
 	if err := json.Unmarshal(data, &info); err != nil {
@@ -83,7 +81,6 @@ func ParseInfoJSON(data []byte) (*InfoJSON, error) {
 	return &info, nil
 }
 
-// ParsePlaylistJSON parses one flat-playlist listing document.
 func ParsePlaylistJSON(data []byte) (*PlaylistJSON, error) {
 	var listing PlaylistJSON
 	if err := json.Unmarshal(data, &listing); err != nil {
@@ -117,10 +114,8 @@ func (p *PlaylistJSON) ChannelIDOr() string {
 // Keep it in sync with sitegen's maxAvatarDimension.
 const avatarTargetWidth = 256
 
-// AvatarURL returns the channel avatar, never a channel banner. A sized
-// square image is preferred, choosing the smallest one at least 256px wide
-// to avoid downloading an unnecessarily large original. The uncropped avatar
-// is the fallback when no large enough square image is advertised.
+// AvatarURL returns the channel avatar, never a channel banner: the smallest
+// square image at least 256px wide, with the uncropped avatar as fallback.
 func (p *PlaylistJSON) AvatarURL() string {
 	uncropped := ""
 	bestURL := ""
@@ -174,8 +169,8 @@ func (i *InfoJSON) Name() string {
 	return i.Uploader
 }
 
-// Date returns the upload date normalized to YYYY-MM-DD. It prefers the
-// YYYYMMDD upload_date field and falls back to the unix timestamp.
+// Date returns the upload date normalized to YYYY-MM-DD, preferring the
+// YYYYMMDD upload_date field and falling back to the unix timestamp.
 func (i *InfoJSON) Date() string {
 	if normalized := NormalizeUploadDate(i.UploadDate); normalized != "" {
 		return normalized
@@ -186,14 +181,13 @@ func (i *InfoJSON) Date() string {
 	return ""
 }
 
-// dateLayout is the ISO date format used for normalized upload dates.
 const dateLayout = "2006-01-02"
 
 // yyyymmddLayout is the date format of the yt-dlp upload_date field.
 const yyyymmddLayout = "20060102"
 
-// NormalizeUploadDate converts a yt-dlp upload_date (YYYYMMDD) to YYYY-MM-DD.
-// Empty or unparseable input yields an empty string.
+// NormalizeUploadDate converts a yt-dlp upload_date (YYYYMMDD) to YYYY-MM-DD;
+// empty or unparseable input yields an empty string.
 func NormalizeUploadDate(raw string) string {
 	if raw == "" {
 		return ""

@@ -7,9 +7,6 @@ import (
 	"github.com/exiguus/detube/internal/ytdlp"
 )
 
-// TestDefaultConf locks the important defaults of the generated yt-dlp.conf:
-// bandwidth limit, JS runtime, challenge solver, gentleness and the
-// browser-friendly format selection.
 func TestDefaultConf(t *testing.T) {
 	t.Parallel()
 	conf := ytdlp.DefaultConf
@@ -33,14 +30,15 @@ func TestDefaultConf(t *testing.T) {
 	}
 	// The match filter is structural (runner command line), never in the
 	// conf: multiple --match-filter flags OR together and would silently
-	// weaken the minimum duration. Check active option lines only — the
-	// header comment mentions the structural args on purpose.
+	// weaken the minimum duration. Check active option lines only.
 	for _, line := range strings.Split(conf, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		for _, structural := range []string{"--match-filter", "--download-archive", "--output"} {
+		for _, structural := range []string{
+			"--match-filter", "--download-archive", "--output", "--max-downloads",
+		} {
 			if strings.HasPrefix(trimmed, structural) {
 				t.Errorf("DefaultConf must not contain structural arg %q as an active option", structural)
 			}

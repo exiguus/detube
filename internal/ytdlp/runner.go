@@ -1,7 +1,6 @@
 package ytdlp
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -12,19 +11,24 @@ import (
 )
 
 // Output templates, relative to the data directory (the working directory of
-// every yt-dlp invocation). YouTube channel and video IDs are filename-safe,
-// so %(channel_id)s and %(id)s map directly to directory and file names.
+// every yt-dlp invocation). YouTube channel and video IDs are filename-safe.
 const (
 	channelOutputTemplate = "media/channels/%(channel_id)s/%(id)s.%(ext)s"
 	otherOutputTemplate   = "media/other/%(id)s.%(ext)s"
 )
 
-// maxStderrTail caps the stderr snippet included in error messages.
-const maxStderrTail = 2000
+const (
+	// maxStdoutBytes bounds flat-listing JSON and other command output.
+	maxStdoutBytes = 16 * 1024 * 1024
+	// maxStderrBytes bounds diagnostic retention; only the final tail is used.
+	maxStderrBytes = 64 * 1024
+	// maxStderrTail caps the stderr snippet included in error messages.
+	maxStderrTail = 2000
+)
 
-// Runner invokes the yt-dlp binary with the archive's fixed arguments.
-// Download behavior beyond these fixed arguments comes from the
-// user-editable yt-dlp.conf file (see DefaultConf).
+// Runner invokes the yt-dlp binary with the archive's fixed arguments;
+// download behavior beyond these comes from the user-editable yt-dlp.conf
+// (see DefaultConf).
 type Runner struct {
 	bin                string
 	confFile           string
@@ -36,8 +40,7 @@ type Runner struct {
 
 // NewRunner returns a Runner. All paths are absolutized so they stay valid
 // regardless of the working directory of the yt-dlp process.
-// minDurationSeconds is the minimum video duration for downloads (shorter
-// videos are skipped via a match filter); values <= 0 disable the filter.
+// minDurationSeconds <= 0 disables the minimum-duration match filter.
 func NewRunner(
 	bin, confFile, archiveFile, workDir string,
 	minDurationSeconds int,
@@ -68,15 +71,11 @@ func (r *Runner) Check() error {
 	return nil
 }
 
-// baseArgs returns the arguments every invocation shares. These override the
-// user configuration file on purpose: the archiver depends on them.
-// --ignore-config makes yt-dlp load ONLY the archive's own configuration
-// file: without it, user (~/.config/yt-dlp/config) and system
-// (/etc/yt-dlp.conf) configs are loaded as well and could silently override
-// the archive's settings (bandwidth limit, gentleness, format).
-// --no-write-playlist-metafiles keeps playlist-level info.json/thumbnail
-// files out of the media directories (the scanner would otherwise mistake
-// them for videos); per-video metadata is still written.
+// baseArgs returns the arguments every invocation shares; they override the
+// user configuration file on purpose. --ignore-config makes yt-dlp load only
+// the archive's own configuration file, and --no-write-playlist-metafiles
+// keeps playlist-level info.json/thumbnail files out of the media directories
+// (the scanner would otherwise mistake them for videos).
 func (r *Runner) baseArgs() []string {
 	return []string{
 		"--ignore-config",
@@ -90,9 +89,8 @@ func (r *Runner) baseArgs() []string {
 }
 
 // matchFilterArgs returns the --match-filter argument pair applied to
-// downloads: no active livestreams, and — when configured — only videos
-// longer than the minimum duration. It is deliberately not applied to flat
-// playlist listings, whose entries carry no reliable duration.
+// downloads. It is deliberately not applied to flat playlist listings, whose
+// entries carry no reliable duration.
 func (r *Runner) matchFilterArgs() []string {
 	filter := "!is_live"
 	if r.minDurationSeconds > 0 {
@@ -122,9 +120,7 @@ func (r *Runner) ListChannel(ctx context.Context, tabURL string, maxVideos int) 
 }
 
 // DownloadChannel downloads the newest maxVideos videos of a channel tab
-// into media/channels/<channel_id>/. Already archived videos are skipped via
-// the download archive file; videos not matching the match filter (livestreams,
-// too short) are skipped as well.
+// into media/channels/<channel_id>/.
 func (r *Runner) DownloadChannel(ctx context.Context, tabURL string, maxVideos int) error {
 	args := append(r.baseArgs(),
 		"--playlist-end", strconv.Itoa(maxVideos),
@@ -136,40 +132,45 @@ func (r *Runner) DownloadChannel(ctx context.Context, tabURL string, maxVideos i
 	return err
 }
 
-// DownloadOther downloads a single video or a whole playlist into
-// media/other/. Already archived videos are skipped via the download
-// archive file; videos not matching the match filter are skipped as well.
-func (r *Runner) DownloadOther(ctx context.Context, rawURL string) error {
+// DownloadOther downloads a single video or a playlist into media/other/.
+// maxDownloads bounds new files per invocation; later runs continue through
+// the download archive instead of permanently truncating the playlist.
+func (r *Runner) DownloadOther(ctx context.Context, rawURL string, maxDownloads int) error {
 	args := append(r.baseArgs(),
 		"--output", otherOutputTemplate,
 	)
+	if maxDownloads > 0 {
+		args = append(args, "--max-downloads", strconv.Itoa(maxDownloads))
+	}
 	args = append(args, r.matchFilterArgs()...)
 	args = append(args, rawURL)
 	_, err := r.run(ctx, args)
 	return err
 }
 
-// run executes yt-dlp with the given arguments in the data directory and
-// returns its stdout. Non-zero exit codes are returned as errors carrying a
-// tail of stderr.
 func (r *Runner) run(ctx context.Context, args []string) ([]byte, error) {
 	//nolint:gosec // G204: the binary and arguments come from the operator's own configuration, not untrusted input.
 	cmd := exec.CommandContext(ctx, r.bin, args...)
 	cmd.Dir = r.workDir
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := newLimitBuffer(maxStdoutBytes)
+	stderr := newTailBuffer(maxStderrBytes)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	configureCommand(cmd, processWaitDelay)
 	if r.logger != nil {
-		r.logger.DebugContext(ctx, "running yt-dlp", slog.String("args", strings.Join(args, " ")))
+		r.logger.DebugContext(ctx, "running yt-dlp",
+			slog.String("binary", r.bin), slog.Int("argument_count", len(args)))
 	}
 	if err := cmd.Run(); err != nil {
 		tail := stderrTail(stderr.String())
 		return nil, fmt.Errorf("yt-dlp failed: %w: %s", err, tail)
 	}
+	if stdout.overflow {
+		return nil, fmt.Errorf("yt-dlp stdout exceeds %d bytes", maxStdoutBytes)
+	}
 	return stdout.Bytes(), nil
 }
 
-// stderrTail returns the last maxStderrTail characters of s, trimmed.
 func stderrTail(s string) string {
 	trimmed := strings.TrimSpace(s)
 	if len(trimmed) > maxStderrTail {

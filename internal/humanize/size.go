@@ -7,10 +7,7 @@ import (
 )
 
 const (
-	// unitStep is the factor between two size units (1024).
-	unitStep = 1024
-	// sizeLargeThreshold and sizeMediumThreshold select the decimal places
-	// used by Bytes.
+	unitStep            = 1024
 	sizeLargeThreshold  = 100
 	sizeMediumThreshold = 10
 )

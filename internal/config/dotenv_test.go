@@ -8,7 +8,6 @@ import (
 	"github.com/exiguus/detube/internal/config"
 )
 
-// writeEnvFile creates a dotenv file with the given content in a temp dir.
 func writeEnvFile(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.env")

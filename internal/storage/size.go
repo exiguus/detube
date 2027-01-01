@@ -10,7 +10,7 @@ import (
 )
 
 // IsVideoAudioExt reports whether ext is a downloaded video or audio file
-// extension. The extension is case-insensitive and may include a leading dot.
+// extension (case-insensitive, optional leading dot).
 func IsVideoAudioExt(ext string) bool {
 	ext = strings.ToLower(strings.TrimPrefix(ext, "."))
 	switch ext {
@@ -23,8 +23,7 @@ func IsVideoAudioExt(ext string) bool {
 }
 
 // DataSizeBytes returns the logical size in bytes of all files below the data
-// directory, including metadata, media, caches and any previously generated
-// site. It is a file-size sum, not an allocated-disk-block measurement. A
+// directory. It is a file-size sum, not an allocated-disk-block measurement. A
 // missing data directory yields 0.
 func (s *Store) DataSizeBytes() (int64, error) {
 	total, _, err := measureTree(s.root, false)
@@ -34,9 +33,9 @@ func (s *Store) DataSizeBytes() (int64, error) {
 	return total, nil
 }
 
-// MediaSizeBytes returns the total size in bytes of downloaded video and
-// audio files below the media directory. Metadata sidecars, subtitles,
-// thumbnails and avatars are excluded. A missing media directory yields 0.
+// MediaSizeBytes returns the total size in bytes of downloaded video and audio
+// files below the media directory; metadata sidecars, subtitles, thumbnails
+// and avatars are excluded. A missing media directory yields 0.
 func (s *Store) MediaSizeBytes() (int64, error) {
 	total, _, err := measureTree(s.MediaDir(), true)
 	if err != nil {
@@ -46,7 +45,7 @@ func (s *Store) MediaSizeBytes() (int64, error) {
 }
 
 // ChannelMediaSizes returns downloaded video/audio bytes keyed by the
-// sanitized channel directory name below media/channels. Other-section media
+// sanitized channel directory name below media/channels; other-section media
 // is not included. A missing channel media directory yields an empty map.
 func (s *Store) ChannelMediaSizes() (map[string]int64, error) {
 	root := filepath.Join(s.MediaDir(), "channels")
@@ -58,8 +57,8 @@ func (s *Store) ChannelMediaSizes() (map[string]int64, error) {
 }
 
 // measureTree sums file sizes below root and groups them by their first
-// relative path component. When mediaOnly is true, only video/audio files are
-// counted. A missing root is an empty tree, not an error.
+// relative path component; mediaOnly counts only video/audio files. A missing
+// root is an empty tree, not an error.
 func measureTree(root string, mediaOnly bool) (int64, map[string]int64, error) {
 	total := int64(0)
 	byTopDir := make(map[string]int64)

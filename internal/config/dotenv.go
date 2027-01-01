@@ -8,16 +8,12 @@ import (
 	"strings"
 )
 
-// DefaultEnvFile is the default path of the dotenv file loaded at startup.
 const DefaultEnvFile = ".env"
 
-// LoadDotEnv reads a dotenv file (KEY=VALUE lines) and sets variables that are
-// not already present in the environment. A missing file is not an error.
-// Real environment variables always take precedence over file values.
-//
-// Supported syntax: empty lines, "#" comments, an optional "export " prefix,
-// and values optionally wrapped in single or double quotes. No variable
-// expansion is performed.
+// LoadDotEnv sets variables from a dotenv file that are not already present in
+// the environment; a missing file is not an error. Supported syntax: empty
+// lines, "#" comments, an optional "export " prefix, and values optionally
+// wrapped in single or double quotes. No variable expansion is performed.
 func LoadDotEnv(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -52,11 +48,8 @@ func LoadDotEnv(path string) error {
 	return nil
 }
 
-// minQuotedLen is the minimum length of a value wrapped in matching quotes.
 const minQuotedLen = 2
 
-// parseLine parses a single dotenv line into key and value. The third return
-// value is false for empty lines, comments and lines without "=".
 func parseLine(line string) (string, string, bool) {
 	line = strings.TrimSpace(line)
 	if line == "" || strings.HasPrefix(line, "#") {
@@ -69,7 +62,6 @@ func parseLine(line string) (string, string, bool) {
 	}
 	key = strings.TrimSpace(key)
 	value = strings.TrimSpace(value)
-	// Strip one layer of matching surrounding quotes.
 	if len(value) >= minQuotedLen {
 		first, last := value[0], value[len(value)-1]
 		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
